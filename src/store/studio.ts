@@ -1,0 +1,336 @@
+import { create } from 'zustand';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import type {
+  GenerationRequest,
+  GenerationResult,
+  Krea2Settings,
+  LoraSlot,
+  H3Settings,
+  Img2ImgSettings,
+  ObjectInfo,
+  ProfileId,
+  SamplingParams,
+} from '@/types/comfy';
+import type { ConnectionState } from '@/services/comfyClient';
+import { DEFAULT_MODELS, type Preset } from '@/lib/presets';
+import { newId } from '@/lib/browser';
+import { dimsForAspect } from '@/lib/text';
+import type { Stage } from '@/lib/stages';
+
+// ------------------------------------------------------------ persisted studio
+
+/** Krea 2 refine over the H3 render, off by default; denoise and steps from the H3 Image + Krea2 workflows. */
+const REFINE = { refine: false, refineDenoise: 0.5, refineSteps: 4, refineScale: 1 };
+const H3_DEFAULT: H3Settings = { ...DEFAULT_MODELS.h3, ...REFINE };
+
+const samplingDefaults: Record<ProfileId, SamplingParams> = {
+  krea2: { seed: 0, seedMode: 'random', steps: 8, cfg: 1, shift: 0, sampler: 'er_sde', scheduler: 'simple', width: 1536, height: 2736, batch: 1, kitchenAttention: true },
+  h3: { seed: 0, seedMode: 'random', steps: 6, cfg: 1, shift: 0, sampler: 'sa_solver', scheduler: 'sgm_uniform', width: 2048, height: 2048, batch: 1, kitchenAttention: false },
+};
+
+export interface StudioState {
+  profile: ProfileId;
+  positive: string;
+  negative: string;
+  /** Sampling + LoRAs are kept per profile: LoRAs and step counts don't transfer between architectures. */
+  sampling: Record<ProfileId, SamplingParams>;
+  loras: Record<ProfileId, LoraSlot[]>;
+  krea2: Krea2Settings;
+  h3: H3Settings;
+  /** Krea 2 image-to-image (top-level, so older saved states pick up the defaults without a migration) */
+  img2img: Img2ImgSettings;
+  megapixels: number;
+  filenamePrefix: string;
+  userPresets: Preset[];
+  history: GenerationResult[];
+
+  setProfile: (p: ProfileId) => void;
+  setPrompt: (which: 'positive' | 'negative', text: string) => void;
+  /** `profile` defaults to the selected engine */
+  updateSampling: (patch: Partial<SamplingParams>, profile?: ProfileId) => void;
+  updateKrea2: (patch: Partial<Krea2Settings>) => void;
+  updateH3: (patch: Partial<H3Settings>) => void;
+  updateImg2Img: (patch: Partial<Img2ImgSettings>) => void;
+  setMegapixels: (mp: number) => void;
+  addLora: (name?: string, target?: ProfileId) => void;
+  updateLora: (id: string, patch: Partial<LoraSlot>, target?: ProfileId) => void;
+  removeLora: (id: string, target?: ProfileId) => void;
+  reorderLoras: (from: number, to: number, target?: ProfileId) => void;
+  applyPreset: (p: Preset) => void;
+  saveUserPreset: (label: string) => void;
+  deleteUserPreset: (id: string) => void;
+  addResult: (r: GenerationResult) => void;
+  removeResult: (id: string) => void;
+  removeResults: (ids: string[]) => void;
+  toggleFavorite: (id: string) => void;
+  clearHistory: () => void;
+  restoreFromResult: (r: GenerationResult) => void;
+  resolveModelDefaults: (info: ObjectInfo) => void;
+  /** 'denoise': the Denoise tool's run (picked image through Krea 2, whatever engine is selected, no prompt box text) */
+  buildRequest: (mode?: 'denoise') => GenerationRequest;
+}
+
+const uid = () => newId(8);
+
+export const useStudio = create<StudioState>()(
+  persist(
+    (set, get) => ({
+      profile: 'krea2',
+      positive: '',
+      negative: 'blurry, low quality, watermark, text artifacts, deformed hands',
+      sampling: samplingDefaults,
+      loras: { krea2: [], h3: [] },
+      krea2: {
+        variant: 'turbo',
+        unet: DEFAULT_MODELS.krea2.unet,
+        textEncoder: DEFAULT_MODELS.krea2.textEncoder,
+        vae: DEFAULT_MODELS.krea2.vae,
+        turboLora: '',
+        turboLoraStrength: 1,
+        stylePreset: null,
+      },
+      h3: H3_DEFAULT,
+      img2img: { enabled: false, image: null, denoise: 0.5, autoCaption: true, caption: '' },
+      // 4 MP default (user's choice, 2026-11-25); H3 is tuned for it too
+      megapixels: 4,
+      filenamePrefix: 'studio',
+      userPresets: [],
+      history: [],
+
+      setProfile: (profile) => set({ profile }),
+      setPrompt: (which, text) => set({ [which]: text } as Pick<StudioState, 'positive'>),
+      updateSampling: (patch, profile) => set((s) => { const p = profile ?? s.profile; return { sampling: { ...s.sampling, [p]: { ...s.sampling[p], ...patch } } }; }),
+      updateKrea2: (patch) => set((s) => ({ krea2: { ...s.krea2, ...patch } })),
+      updateH3: (patch) => set((s) => ({ h3: { ...s.h3, ...patch } })),
+      updateImg2Img: (patch) => set((s) => ({ img2img: { ...s.img2img, ...patch } })),
+      setMegapixels: (megapixels) => set({ megapixels }),
+
+      // `target` = which engine's list (default: the current engine); the Krea 2 refine panel edits 'krea2'
+      addLora: (name = '', target) =>
+        set((s) => {
+          const t = target ?? s.profile;
+          return { loras: { ...s.loras, [t]: [...s.loras[t], { id: uid(), name, strengthModel: 1, strengthClip: 0, enabled: true }] } };
+        }),
+      updateLora: (id, patch, target) =>
+        set((s) => {
+          const t = target ?? s.profile;
+          return { loras: { ...s.loras, [t]: s.loras[t].map((l) => (l.id === id ? { ...l, ...patch } : l)) } };
+        }),
+      removeLora: (id, target) =>
+        set((s) => {
+          const t = target ?? s.profile;
+          return { loras: { ...s.loras, [t]: s.loras[t].filter((l) => l.id !== id) } };
+        }),
+      reorderLoras: (from, to, target) =>
+        set((s) => {
+          const t = target ?? s.profile;
+          const list = [...s.loras[t]];
+          const [moved] = list.splice(from, 1);
+          list.splice(to, 0, moved);
+          return { loras: { ...s.loras, [t]: list } };
+        }),
+
+      applyPreset: (p) =>
+        set((s) => {
+          const cur = { ...s.sampling[p.profile], ...p.sampling };
+          // a preset's size keeps the engine's current aspect ratio
+          const size = p.megapixels ? dimsForAspect(cur.width, cur.height, p.megapixels, 16) : {};
+          return {
+          profile: p.profile,
+          ...(p.megapixels ? { megapixels: p.megapixels } : {}),
+          sampling: { ...s.sampling, [p.profile]: { ...cur, ...size } },
+          krea2: { ...s.krea2, ...p.krea2 },
+          h3: { ...s.h3, ...p.h3 },
+          };
+        }),
+      saveUserPreset: (label) =>
+        set((s) => {
+          const { seed: _seed, seedMode: _mode, width: _w, height: _h, batch: _b, ...sampling } = s.sampling[s.profile];
+          const preset: Preset = {
+            id: `user-${uid()}`,
+            profile: s.profile,
+            label,
+            description: 'Saved from the studio',
+            sampling,
+            krea2: s.profile === 'krea2' ? { ...s.krea2 } : undefined,
+            h3: s.profile === 'h3' ? { ...s.h3 } : undefined,
+          };
+          return { userPresets: [...s.userPresets, preset] };
+        }),
+      deleteUserPreset: (id) => set((s) => ({ userPresets: s.userPresets.filter((p) => p.id !== id) })),
+
+      addResult: (r) => set((s) => ({ history: [r, ...s.history].slice(0, 300) })),
+      removeResult: (id) => set((s) => ({ history: s.history.filter((h) => h.id !== id) })),
+      removeResults: (ids) => set((s) => ({ history: s.history.filter((h) => !ids.includes(h.id)) })),
+      toggleFavorite: (id) => set((s) => ({ history: s.history.map((h) => (h.id === id ? { ...h, favorite: !h.favorite } : h)) })),
+      clearHistory: () => set({ history: [] }),
+      restoreFromResult: (r) =>
+        set((s) =>
+          r.request.profile in s.sampling
+            ? {
+                profile: r.request.profile,
+                positive: r.request.positive,
+                negative: r.request.negative,
+                sampling: { ...s.sampling, [r.request.profile]: { ...r.request.sampling, seedMode: 'fixed' } },
+                loras: { ...s.loras, [r.request.profile]: r.request.loras },
+                // merged: entries made before an engine (or a field) existed don't carry its settings
+                krea2: { ...s.krea2, ...r.request.krea2 },
+                h3: { ...s.h3, ...r.request.h3 },
+              }
+            : {},
+        ),
+
+      resolveModelDefaults: (info) =>
+        set((s) => {
+          const opts = (cls: string, input: string): string[] => {
+            const spec = info[cls]?.input.required?.[input];
+            if (!spec) return [];
+            return (Array.isArray(spec[0]) ? spec[0] : ((spec[1] as any)?.options ?? [])) as string[];
+          };
+          const unets = opts('UNETLoader', 'unet_name');
+          const clips = opts('CLIPLoader', 'clip_name');
+          const vaes = opts('VAELoader', 'vae_name');
+          const pick = (cur: string, list: string[], prefer: (x: string) => boolean) => (list.includes(cur) ? cur : (list.find(prefer) ?? cur));
+          return {
+            krea2: {
+              ...s.krea2,
+              unet: pick(s.krea2.unet, unets, (x) => /^krea2[\\/]/i.test(x)),
+              textEncoder: pick(s.krea2.textEncoder, clips, (x) => /qwen3vl_4b/i.test(x)),
+              vae: pick(s.krea2.vae, vaes, (x) => /krea2|wan_2\.1/i.test(x)),
+            },
+            h3: {
+              ...s.h3,
+              unet: pick(s.h3.unet, unets, (x) => /^h3[\\/].*image/i.test(x)),
+              textEncoder: pick(s.h3.textEncoder, clips, (x) => /qwen3vl_32b_minimax_h3/i.test(x)),
+              vae: pick(s.h3.vae, vaes, (x) => /h3.?image.*vae/i.test(x)),
+            },
+          };
+        }),
+
+      buildRequest: (mode) => {
+        const s = get();
+        const denoise = mode === 'denoise';
+        const profile = denoise ? 'krea2' : s.profile;
+        return structuredClone({
+          profile,
+          positive: denoise ? '' : s.positive,
+          negative: s.negative,
+          sampling: s.sampling[profile],
+          loras: s.loras[profile],
+          krea2: s.krea2,
+          h3: s.h3,
+          img2img: s.img2img.image && (denoise || (s.profile === 'krea2' && s.img2img.enabled)) ? s.img2img : undefined,
+          refineLoras: !denoise && s.profile === 'h3' && s.h3.refine ? s.loras.krea2 : undefined,
+          filenamePrefix: s.filenamePrefix,
+        });
+      },
+    }),
+    {
+      name: 'comfy-studio',
+      // v2 swapped MOSS-Image for H3 Image, v3 gave H3 the Krea 2 refine, v4 brought MOSS back (with refine),
+      // v7 dropped MOSS and Standard for good
+      version: 7,
+      migrate: (persisted, from) => {
+        const p = persisted as Record<string, any>;
+        // v6: 4 MP became the default target size; the old Krea 2 default size moves up with it
+        if (from < 6) {
+          p.megapixels = 4;
+          const k = p.sampling?.krea2;
+          if (k && k.width === 1088 && k.height === 1920) Object.assign(k, { width: 1536, height: 2736 });
+        }
+        // v5: with refine on, H3 / MOSS LoRAs used to feed the Krea 2 stage; now the Krea 2 list does,
+        // and H3 / MOSS keep their own. Move a refine-time list over so the same LoRAs stay on Krea 2.
+        if (from >= 3 && from < 5) {
+          for (const e of ['h3', 'moss'] as const) {
+            if (p[e]?.refine && p.loras?.[e]?.length) {
+              p.loras.krea2 = [...(p.loras.krea2 ?? []), ...p.loras[e]];
+              p.loras[e] = [];
+            }
+          }
+        }
+        if (from < 4) {
+          p.sampling = { ...samplingDefaults, ...p.sampling };
+          p.loras = { krea2: [], h3: [], ...p.loras };
+          p.h3 = { ...H3_DEFAULT, ...p.h3 };
+        }
+        // v7: only Krea 2 and H3 are left; library entries from the old engines stay (they just can't be reused)
+        if (from < 7) {
+          const gone = ['moss', 'standard'];
+          for (const e of gone) {
+            delete p[e];
+            delete p.sampling?.[e];
+            delete p.loras?.[e];
+          }
+          if (gone.includes(p.profile)) p.profile = 'krea2';
+          p.userPresets = (p.userPresets ?? []).filter((u: Preset) => !gone.includes(u.profile));
+        }
+        return p as StudioState;
+      },
+      storage: createJSONStorage(() => localStorage),
+      // history keeps the full API prompt for "copy metadata" — cap is in addResult
+    },
+  ),
+);
+
+// --------------------------------------------------------- ephemeral runtime
+
+export interface JobState {
+  promptId: string;
+  status: 'queued' | 'running' | 'done' | 'error' | 'interrupted';
+  queuedAt: number;
+  startedAt?: number;
+  node?: string;
+  nodeClass?: string;
+  nodeTitle?: string;
+  value: number;
+  max: number;
+  /** ms per step, smoothed (EMA) */
+  stepMs?: number;
+  lastStepAt?: number;
+  error?: string;
+  kind: 'generate' | 'upscale';
+  /** every step ComfyUI ran so far, for the detailed progress panel */
+  stages?: Stage[];
+  /** steps ComfyUI reused from the previous run (models already loaded, same prompt...) */
+  cached?: number;
+}
+
+export interface RuntimeState {
+  connection: ConnectionState;
+  objectInfo: ObjectInfo | null;
+  objectInfoError: string | null;
+  queueRemaining: number;
+  jobs: Record<string, JobState>;
+  activePromptId: string | null;
+  previewUrl: string | null;
+  selectedId: string | null;
+  compareId: string | null;
+  /** canvas follows the live render; false once the user picks an image, true again on Generate */
+  followLive: boolean;
+  toast: { kind: 'info' | 'error'; text: string; at: number } | null;
+  set: (patch: Partial<RuntimeState>) => void;
+  patchJob: (promptId: string, patch: Partial<JobState>) => void;
+  notify: (kind: 'info' | 'error', text: string) => void;
+}
+
+export const useRuntime = create<RuntimeState>()((set) => ({
+  connection: 'closed',
+  objectInfo: null,
+  objectInfoError: null,
+  queueRemaining: 0,
+  jobs: {},
+  activePromptId: null,
+  previewUrl: null,
+  selectedId: null,
+  compareId: null,
+  followLive: true,
+  toast: null,
+  set: (patch) => set(patch),
+  patchJob: (promptId, patch) =>
+    set((s) => {
+      const cur = s.jobs[promptId];
+      if (!cur) return {};
+      return { jobs: { ...s.jobs, [promptId]: { ...cur, ...patch } } };
+    }),
+  notify: (kind, text) => set({ toast: { kind, text, at: Date.now() } }),
+}));

@@ -1,0 +1,82 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  /* neutral greys, no tint (Linear / Krea-like) */
+  --color-ink-950: #0a0a0a;
+  --color-ink-900: #101010;
+  --color-ink-850: #151515;
+  --color-ink-800: #1c1c1c;
+  --color-ink-700: #262626;
+  --color-ink-600: #333333;
+  --color-ink-500: #525252;
+  --color-ink-400: #7a7a7a;
+  --color-ink-300: #a1a1a1;
+  --color-ink-200: #d4d4d4;
+  --color-ink-100: #f2f2f2;
+
+  /* accent = near-white: selected states and primary actions stay neutral */
+  --color-accent: #ededed;
+  /* engine markers, muted so they only tint small badges */
+  --color-k2: #e0a46a;
+  --color-h3: #a99af0;
+  --color-std: #a1a1a1;
+  --color-danger: #f06464;
+}
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--color-ink-950);
+  color: var(--color-ink-100);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  letter-spacing: -0.005em;
+  -webkit-font-smoothing: antialiased;
+}
+
+* { scrollbar-width: thin; scrollbar-color: var(--color-ink-600) transparent; }
+
+/* touch screens: no grey tap flash, no double-tap page zoom on controls */
+button, [role=radio], [role=tab], label { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+
+/* iOS Safari zooms the page when a focused field's text is under 16px */
+@media (pointer: coarse) {
+  input, textarea, select { font-size: 16px !important; }
+}
+
+.checker {
+  background-color: #0c0c0f;
+  background-image:
+    linear-gradient(45deg, #111115 25%, transparent 25%),
+    linear-gradient(-45deg, #111115 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #111115 75%),
+    linear-gradient(-45deg, transparent 75%, #111115 75%);
+  background-size: 24px 24px;
+  background-position: 0 0, 0 12px, 12px -12px, -12px 0;
+}
+
+@keyframes shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+.shimmer::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.18), transparent);
+  animation: shimmer 1.4s infinite;
+}
+@media (prefers-reduced-motion: reduce) { .shimmer::after { animation: none; } }
+
+/* floating chrome over the canvas: frosted dark glass */
+.glass {
+  background: rgb(14 14 14 / 0.72);
+  backdrop-filter: blur(22px) saturate(1.5);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  border: 1px solid rgb(255 255 255 / 0.08);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 18px 50px -12px rgb(0 0 0 / 0.75);
+}
+/* the stage behind everything when nothing is on it */
+.stage-bg {
+  background:
+    radial-gradient(1200px 700px at 50% 35%, rgb(255 255 255 / 0.045), transparent 70%),
+    var(--color-ink-950);
+}

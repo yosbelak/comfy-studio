@@ -1,0 +1,36 @@
+import { describe, expect, it, vi } from 'vitest';
+import { buildPrompt } from '@/lib/pipelines';
+
+// the persisted store needs a working localStorage before it is imported (Node's own is not usable here)
+vi.hoisted(() => {
+  const m = new Map<string, string>();
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => m.set(k, String(v)), removeItem: (k: string) => m.delete(k) },
+  });
+});
+import { useStudio } from '@/store/studio';
+
+describe('Denoise tool request', () => {
+  const image = { filename: 'fox.png', subfolder: 'studio_img2img', type: 'input' as const };
+
+  it('runs Krea 2 image-to-image whatever engine is selected, without the prompt box text', () => {
+    useStudio.setState({ profile: 'h3', positive: 'a prompt for H3', img2img: { enabled: false, image, denoise: 0.4, autoCaption: true, caption: 'a fox in snow' } });
+    const r = useStudio.getState().buildRequest('denoise');
+    expect(r.profile).toBe('krea2');
+    expect(r.positive).toBe('');
+    expect(r.img2img?.image).toEqual(image);
+    expect(r.refineLoras).toBeUndefined();
+    const { prompt, issues } = buildPrompt(r, 1);
+    expect(issues).toEqual([]);
+    expect(prompt.i2i_load.inputs.image).toBe('studio_img2img/fox.png [input]');
+    expect(Object.values(prompt).find((n) => n.class_type === 'KSampler')?.inputs.denoise).toBe(0.4);
+  });
+
+  it('leaves the normal Generate request alone', () => {
+    const r = useStudio.getState().buildRequest();
+    expect(r.profile).toBe('h3');
+    expect(r.positive).toBe('a prompt for H3');
+    expect(r.img2img).toBeUndefined();
+  });
+});

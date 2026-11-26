@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The studio page needs no Tauri APIs: everything goes through the local relay over HTTP.",
+  "windows": ["main"],
+  "permissions": []
+}

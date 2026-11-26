@@ -1,0 +1,204 @@
+import * as RTooltip from '@radix-ui/react-tooltip';
+import { ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { cn } from '@/lib/cn';
+import { fmtDuration } from '@/lib/text';
+import { Thumb } from './Thumb';
+import { useRuntime, useStudio } from '@/store/studio';
+import type { GenerationResult } from '@/types/comfy';
+import { badgeColor } from './hooks';
+import { IconButton } from './ui/primitives';
+
+/** "models/KREA2\\foo_v10.safetensors" -> "foo_v10" */
+const fileLabel = (path: string) => path.split(/[\\/]/).pop()!.replace(/\.(safetensors|ckpt|pt|pth|gguf|bin)$/i, '');
+
+function when(ms: number) {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${time}`;
+}
+
+/** Hover card for a filmstrip thumbnail: what made this image, at a glance. */
+function GenInfo({ result }: { result: GenerationResult }) {
+  const { request: r, badge } = result;
+  const s = r.sampling;
+  const upscale = badge === 'UPSCALE';
+  // library entries from the removed MOSS / Standard engines have neither, so they show no model
+  const model = r.profile === 'krea2' ? r.krea2.unet : r.profile === 'h3' ? r.h3?.unet : undefined;
+  const speedLora = r.profile === 'krea2' && r.krea2.variant === 'turbo' && r.krea2.turboLora ? { name: r.krea2.turboLora, w: r.krea2.turboLoraStrength } : null;
+  const loras = [...(speedLora ? [speedLora] : []), ...(r.loras ?? []).filter((l) => l.enabled && l.name).map((l) => ({ name: l.name, w: l.strengthModel }))];
+  const rows: [string, ReactNode][] = upscale
+    ? [['Model', 'SeedVR2 · short side 2160']]
+    : [
+        ['Model', fileLabel(model || '—')],
+        ['Size', `${s.width}×${s.height}${result.images.length > 1 ? ` · ${result.images.length} images` : ''}`],
+        ['Seed', s.seed],
+        ['Sampling', `${s.steps} steps · cfg ${s.cfg} · ${s.sampler}/${s.scheduler}`],
+        ...(loras.length ? [['LoRAs', loras.map((l) => <div key={l.name} className="truncate">{fileLabel(l.name)} <span className="text-ink-500">×{l.w}</span></div>)] as [string, ReactNode]] : []),
+      ];
+  return (
+    <div className="space-y-2 text-[11.5px] text-ink-200">
+      <div className="flex items-center gap-2 font-mono text-[10.5px]">
+        <span className="font-semibold" style={{ color: badgeColor(badge) }}>[{badge}]</span>
+        <span className="text-ink-400">{(result.durationMs / 1000).toFixed(1)} s</span>
+        <span className="ml-auto text-ink-500">{when(result.createdAt)}</span>
+      </div>
+      {(r.positive || r.img2img?.caption) && <p className="line-clamp-4 leading-snug text-ink-100">{upscale ? <span className="text-ink-500">Source: </span> : null}{r.positive || r.img2img?.caption}</p>}
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 font-mono text-[10.5px]">
+        {rows.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="text-ink-500">{k}</dt>
+            <dd className="min-w-0 truncate text-ink-200">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      {/* where the render time went, in run order (steps under 0.1 s are settings, not work) */}
+      {result.timings && result.timings.some((t) => t.ms >= 100) && (
+        <div className="border-t border-ink-800 pt-2">
+          <div className="mb-1 font-mono text-[10.5px] text-ink-500">Time per step</div>
+          <ul className="space-y-0.5 font-mono text-[10.5px]">
+            {result.timings
+              .filter((t) => t.ms >= 100)
+              .map((t, i) => (
+                <li key={i} className="flex gap-2">
+                  <span className="min-w-0 flex-1 truncate font-sans text-[11px] text-ink-300">{t.label}</span>
+                  <span className="shrink-0 text-ink-200">{fmtDuration(t.ms)}</span>
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** History thumbnails: a row under the canvas (phones), or a floating column at the stage's right edge (desktop). */
+export function Filmstrip({ layout = 'row' }: { layout?: 'row' | 'column' }) {
+  const column = layout === 'column';
+  const history = useStudio((s) => s.history);
+  const remove = useStudio((s) => s.removeResult);
+  const clear = useStudio((s) => s.clearHistory);
+  const selectedId = useRuntime((s) => s.selectedId);
+  const compareId = useRuntime((s) => s.compareId);
+  const set = useRuntime((s) => s.set);
+  const [open, setOpen] = useState(true);
+  const strip = useRef<HTMLDivElement>(null);
+  const current = selectedId ?? history[0]?.id;
+
+  // vertical wheel scrolls the strip horizontally
+  useEffect(() => {
+    const el = strip.current;
+    if (!el || column) return;
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        el.scrollLeft += e.deltaY;
+        e.preventDefault();
+      }
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [open, column]);
+
+  // arrow keys step through history when focus is not in a field or a control that uses arrows itself
+  // (sliders, radio groups, tabs, menus), and when that control did not already handle the key
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (e.defaultPrevented || t.closest('input,textarea,select,[contenteditable],[role=dialog],[role=slider],[role=radiogroup],[role=tablist],[role=menu],[role=listbox]')) return;
+      const step = { ArrowLeft: -1, ArrowRight: 1, ...(column ? { ArrowUp: -1, ArrowDown: 1 } : {}) }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      const i = history.findIndex((h) => h.id === current);
+      const next = history[i + step];
+      if (next) set({ selectedId: next.id, followLive: false });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [history, current, set, column]);
+
+  const clearAll = () => {
+    if (!confirm(`Clear all ${history.length} images from the history? The files stay in ComfyUI's output folder.`)) return;
+    clear();
+    set({ selectedId: null, compareId: null });
+  };
+
+  return (
+    <footer className={column ? 'glass pointer-events-auto flex max-h-full w-[92px] flex-col rounded-2xl' : 'shrink-0 border-t border-ink-800 bg-ink-900'}>
+      {column ? (
+        <div className="flex h-9 shrink-0 items-center justify-between pl-2.5 pr-1">
+          <button onClick={() => setOpen((o) => !o)} aria-expanded={open} title={open ? 'Hide history' : 'Show history'} className="flex items-center gap-1 text-[11.5px] font-medium text-ink-300 hover:text-ink-100">
+            {open ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+            {history.length}
+          </button>
+          {history.length > 0 && (
+            <IconButton label="Clear all history" onClick={clearAll} className="size-6 hover:text-danger">
+              <Trash2 className="size-3" />
+            </IconButton>
+          )}
+        </div>
+      ) : (
+        <div className="flex h-8 items-center justify-between px-3">
+          <button onClick={() => setOpen((o) => !o)} className="flex items-center gap-1.5 text-[12px] font-medium text-ink-400 hover:text-ink-200">
+            {open ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
+            History · {history.length}
+          </button>
+          <span className="text-[11px] text-ink-500 max-xl:hidden">Click to view · Alt+click to compare · ←/→ to step</span>
+          {history.length > 0 && (
+            <button
+              onClick={clearAll}
+              className="flex items-center gap-1 rounded-md border border-ink-700 px-2 py-0.5 text-[11px] font-medium text-ink-300 transition-colors hover:border-danger/60 hover:text-danger focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:px-3 pointer-coarse:py-1.5 pointer-coarse:text-[12px]"
+            >
+              <Trash2 className="size-3" /> Clear all
+            </button>
+          )}
+        </div>
+      )}
+      {open && (
+        <div ref={strip} className={column ? 'flex min-h-0 flex-col gap-1.5 overflow-y-auto px-1.5 pb-1.5' : 'flex h-[112px] gap-2 overflow-x-auto px-3 pb-3'}>
+          {history.length === 0 && <div className={cn('flex flex-1 items-center justify-center text-[12px] text-ink-500', column && 'px-1 py-6 text-center text-[11px]')}>{column ? 'No images yet' : 'Generated images collect here.'}</div>}
+          {history.map((h) => (
+            <div key={h.id} className={cn('group relative shrink-0', !column && 'h-full')}>
+              <RTooltip.Root delayDuration={250}>
+              <RTooltip.Trigger asChild>
+              <button
+                onClick={(e) => (e.altKey ? set({ compareId: h.id === compareId ? null : h.id }) : set({ selectedId: h.id, followLive: false }))}
+                className={cn(
+                  'relative block overflow-hidden border-2 bg-ink-850 transition-colors focus-visible:outline-2 focus-visible:outline-accent',
+                  column ? 'w-full rounded-xl' : 'h-full rounded-md',
+                  h.id === current ? 'border-accent' : h.id === compareId ? 'border-white/70' : 'border-transparent hover:border-ink-600',
+                )}
+              >
+                <Thumb image={h.images[0]} size={320} alt="" loading="lazy" className={column ? 'aspect-[4/5] w-full object-cover' : 'h-full w-auto max-w-[220px] object-cover'} />
+                <span
+                  className="absolute left-1 top-1 rounded bg-black/70 px-1 py-px font-mono text-[9.5px] font-semibold opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:top-auto pointer-coarse:bottom-1 pointer-coarse:opacity-100"
+                  style={{ color: badgeColor(h.badge) }}
+                >
+                  [{h.badge}]
+                </span>
+                <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 font-mono text-[9.5px] text-white" title="Render time">
+                  {fmtDuration(h.durationMs)}
+                  {h.images.length > 1 && ` ×${h.images.length}`}
+                </span>
+                {h.id === compareId && <span className="absolute bottom-1 left-1 rounded bg-white px-1 font-mono text-[9.5px] font-semibold text-ink-950">B</span>}
+              </button>
+              </RTooltip.Trigger>
+              <RTooltip.Portal>
+                <RTooltip.Content side={column ? 'left' : 'top'} align="start" sideOffset={8} collisionPadding={8} className="z-50 w-80 rounded-lg border border-ink-700 bg-ink-900/95 p-3 shadow-2xl backdrop-blur pointer-coarse:hidden">
+                  <GenInfo result={h} />
+                </RTooltip.Content>
+              </RTooltip.Portal>
+              </RTooltip.Root>
+              <IconButton
+                label="Remove from session"
+                className="absolute right-1 top-1 size-6 bg-black/60 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+                onClick={() => remove(h.id)}
+              >
+                <Trash2 className="size-3" />
+              </IconButton>
+            </div>
+          ))}
+        </div>
+      )}
+    </footer>
+  );
+}

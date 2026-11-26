@@ -1,0 +1,9 @@
+[project]
+name = "comfyui-studio"
+description = "A creator-studio web UI for ComfyUI: Krea 2 and MOSS-Image pipelines, LoRA stacking, live previews, A/B compare and image interrogation. Opens at /studio/."
+version = "1.0.0"
+dependencies = []
+
+[tool.comfy]
+DisplayName = "Comfy Studio"
+includes = ["dist", "web"]

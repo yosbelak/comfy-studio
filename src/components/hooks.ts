@@ -1,0 +1,41 @@
+import { useMemo, useSyncExternalStore } from 'react';
+
+/** True below Tailwind's md breakpoint (phones). */
+export const useIsMobile = () => useMediaQuery('(max-width: 767px)');
+
+export function useMediaQuery(q: string): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      const mq = matchMedia(q);
+      mq.addEventListener('change', cb);
+      return () => mq.removeEventListener('change', cb);
+    },
+    () => matchMedia(q).matches,
+  );
+}
+import { comboOptions } from '@/services/comfyClient';
+import { useRuntime } from '@/store/studio';
+import type { ProfileId } from '@/types/comfy';
+
+export function useCombo(nodeClass: string, input: string): string[] {
+  const info = useRuntime((s) => s.objectInfo);
+  return useMemo(() => comboOptions(info, nodeClass, input), [info, nodeClass, input]);
+}
+
+export const PROFILE_META: Record<ProfileId, { label: string; sub: string; color: string; short: string }> = {
+  krea2: { label: 'Krea 2', sub: 'K2 · RAW / Turbo', color: 'var(--color-k2)', short: 'K2' },
+  h3: { label: 'H3 Image', sub: 'MiniMax H3 · 4 MP', color: 'var(--color-h3)', short: 'H3' },
+};
+
+export const badgeColor = (badge: string) =>
+  badge.startsWith('K2')
+    ? 'var(--color-k2)'
+    : badge.startsWith('H3')
+      ? 'var(--color-h3)'
+      : badge === 'UPSCALE'
+        ? 'var(--color-accent)'
+        : 'var(--color-std)';
+
+/** Folder heuristics so each profile's pickers lead with the right files. */
+export const isKrea2File = (n: string) => /krea|(^|[\\/])kr2/i.test(n);
+export const isH3File = (n: string) => /h3/i.test(n);
