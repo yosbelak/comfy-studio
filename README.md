@@ -6,10 +6,7 @@
 
 **A prompt-first image studio for ComfyUI.** Write a prompt, stack LoRAs, press Generate. No node graph.
 
-[![Release](https://img.shields.io/github/v/release/yosbelak/comfy-studio?style=flat-square&color=ededed&labelColor=0a0a0a)](https://github.com/yosbelak/comfy-studio/releases/latest)
-![ComfyUI custom node](https://img.shields.io/badge/ComfyUI-custom%20node-ededed?style=flat-square&labelColor=0a0a0a)
-![Windows desktop](https://img.shields.io/badge/desktop-Windows%20%C2%B7%20Tauri-ededed?style=flat-square&labelColor=0a0a0a)
-![Phones](https://img.shields.io/badge/phones-installable%20web%20app-ededed?style=flat-square&labelColor=0a0a0a)
+**ComfyUI node · Windows desktop app · Phones**
 
 [**Download**](https://github.com/yosbelak/comfy-studio/releases/latest) · [Install](#install) · [Features](#features) · [Development](#run)
 
