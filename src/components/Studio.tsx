@@ -588,14 +588,17 @@ function EngineSetup({ launch, onChange, intro = true }: { launch: DesktopComfy;
         </p>
       )}
       <label htmlFor="engine-models" className="block text-[11px] text-ink-400">
-        Models folder (the one with checkpoints, diffusion_models, loras …)
+        Models folder
       </label>
+      <p className="-mt-1 text-[10.5px] leading-snug text-ink-500">
+        Your ComfyUI models folder is used as it is. An empty folder gets the Krea 2 models downloaded into it (about 19 GB more).
+      </p>
       <div className="flex gap-1.5">
         <input
           id="engine-models"
           value={models}
           onChange={(e) => setModels(e.target.value)}
-          placeholder="D:\ComfyUI\models"
+          placeholder="D:\ComfyUI\models, or an empty folder"
           spellCheck={false}
           disabled={setup.running}
           className="min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-950 px-2.5 py-1.5 font-mono text-[12px] text-ink-100 outline-none focus:border-ink-500 disabled:opacity-60"
@@ -605,7 +608,7 @@ function EngineSetup({ launch, onChange, intro = true }: { launch: DesktopComfy;
           size="sm"
           variant="outline"
           disabled={setup.running}
-          onClick={() => void browseFolder('Pick your ComfyUI models folder').then((p) => p && setModels(p), (e) => notify('error', (e as Error).message))}
+          onClick={() => void browseFolder('Pick your ComfyUI models folder, or an empty folder for the Krea 2 download').then((p) => p && setModels(p), (e) => notify('error', (e as Error).message))}
         >
           Browse…
         </Button>

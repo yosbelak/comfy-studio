@@ -133,38 +133,50 @@ async fn save_server(relay: &Relay, url: &str) -> Result<(), String> {
 
 fn check_models(models: &str) -> Result<(), String> {
     let dir = Path::new(models);
+    if models.is_empty() {
+        return Err("Pick a models folder".into());
+    }
+    if !dir.exists() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("Could not create {models}: {e}"))?;
+    }
     if !dir.is_dir() {
         return Err(format!("{models} is not a folder"));
     }
-    // ComfyUI's models folder has these subfolders; catches picking the install folder by mistake
-    if !["checkpoints", "diffusion_models", "unet", "loras", "vae"].iter().any(|d| dir.join(d).is_dir()) {
-        return Err(format!("{models} doesn't look like a ComfyUI models folder (no checkpoints, diffusion_models, loras or vae inside)"));
+    // an empty folder gets the Krea 2 starter set; otherwise it must be a ComfyUI models folder
+    // (these subfolders catch picking the install folder by mistake)
+    if !engine::needs_models(dir) && !["checkpoints", "diffusion_models", "unet", "loras", "vae"].iter().any(|d| dir.join(d).is_dir()) {
+        return Err(format!("{models} doesn't look like a ComfyUI models folder (no checkpoints, diffusion_models, loras or vae inside). Pick your models folder, or an empty folder to download the Krea 2 models into."));
     }
     Ok(())
 }
 
-/// First-run setup of the built-in engine, then switch to it and start it.
-async fn install_engine(State(relay): State<Relay>, Json(body): Json<LaunchSettings>) -> Response {
-    let body = body.cleaned();
-    if let Err(e) = check_models(&body.models) {
-        return (StatusCode::BAD_REQUEST, e).into_response();
-    }
+/// Background setup: the engine itself if it isn't set up yet, then the Krea 2 starter models if
+/// the models folder is empty, then starts it. The studio follows along through relay.setup.
+async fn spawn_setup(relay: &Relay, settings: LaunchSettings) -> Result<(), String> {
     {
         let mut setup = relay.setup.lock().unwrap();
         if setup.running {
-            return (StatusCode::CONFLICT, "The engine is already being set up").into_response();
+            return Err("The engine is already being set up".into());
         }
         *setup = Setup { running: true, step: "Starting".into(), error: None };
     }
-    let settings = LaunchSettings { engine: true, models: body.models, folder: String::new(), args: body.args };
     let _ = std::fs::write(&relay.launch_cfg, serde_json::to_string_pretty(&settings).unwrap_or_default());
-    let _ = save_server(&relay, engine::URL).await;
+    let _ = save_server(relay, engine::URL).await;
     let task = relay.clone();
     tauri::async_runtime::spawn(async move {
-        let (dir, log, progress) = (task.engine_dir.clone(), setup_log(&task), task.setup.clone());
-        let result = tokio::task::spawn_blocking(move || engine::install(&dir, &log, |s| progress.lock().unwrap().step = s.to_string()))
-            .await
-            .unwrap_or_else(|e| Err(e.to_string()));
+        let (dir, log, progress, models) = (task.engine_dir.clone(), setup_log(&task), task.setup.clone(), PathBuf::from(&settings.models));
+        let result = tokio::task::spawn_blocking(move || {
+            let step = |s: &str| progress.lock().unwrap().step = s.to_string();
+            if !engine::installed(&dir) {
+                engine::install(&dir, &log, step)?;
+            }
+            if engine::needs_models(&models) {
+                engine::download_models(&models, &log, step)?;
+            }
+            Ok::<(), String>(())
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
         let result = match result {
             Ok(()) => start_comfy(&task).await,
             Err(e) => Err(e),
@@ -173,7 +185,20 @@ async fn install_engine(State(relay): State<Relay>, Json(body): Json<LaunchSetti
         setup.running = false;
         setup.error = result.err();
     });
-    StatusCode::ACCEPTED.into_response()
+    Ok(())
+}
+
+/// First-run setup of the built-in engine (plus the starter models for an empty folder), then start it.
+async fn install_engine(State(relay): State<Relay>, Json(body): Json<LaunchSettings>) -> Response {
+    let body = body.cleaned();
+    if let Err(e) = check_models(&body.models) {
+        return (StatusCode::BAD_REQUEST, e).into_response();
+    }
+    let settings = LaunchSettings { engine: true, models: body.models, folder: String::new(), args: body.args };
+    match spawn_setup(&relay, settings).await {
+        Ok(()) => StatusCode::ACCEPTED.into_response(),
+        Err(e) => (StatusCode::CONFLICT, e).into_response(),
+    }
 }
 
 async fn open_output(State(relay): State<Relay>) -> StatusCode {
@@ -221,6 +246,13 @@ async fn set_comfy(State(relay): State<Relay>, Json(settings): Json<LaunchSettin
     };
     if let Err(e) = check {
         return (StatusCode::BAD_REQUEST, e).into_response();
+    }
+    // an empty models folder for an engine that's already set up: download the starter set first
+    if settings.engine && engine::needs_models(Path::new(&settings.models)) {
+        return match spawn_setup(&relay, settings).await {
+            Ok(()) => StatusCode::ACCEPTED.into_response(),
+            Err(e) => (StatusCode::CONFLICT, e).into_response(),
+        };
     }
     if let Err(e) = std::fs::write(&relay.launch_cfg, serde_json::to_string_pretty(&settings).unwrap_or_default()) {
         return (StatusCode::INTERNAL_SERVER_ERROR, format!("Could not save the folder: {e}")).into_response();

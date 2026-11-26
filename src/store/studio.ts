@@ -196,7 +196,7 @@ export const useStudio = create<StudioState>()(
               ...s.krea2,
               unet: pick(s.krea2.unet, unets, (x) => /^krea2[\\/]/i.test(x)),
               textEncoder: pick(s.krea2.textEncoder, clips, (x) => /qwen3vl_4b/i.test(x)),
-              vae: pick(s.krea2.vae, vaes, (x) => /krea2|wan_2\.1/i.test(x)),
+              vae: pick(s.krea2.vae, vaes, (x) => /krea2|qwen_image_vae|wan_2\.1/i.test(x)),
             },
             h3: {
               ...s.h3,
