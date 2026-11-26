@@ -1,8 +1,55 @@
+<div align="center">
+
+<img src="public/icon-192.png" width="88" alt="Comfy Studio icon">
+
 # Comfy Studio
 
-A three-panel creator studio on top of the ComfyUI API (`http://127.0.0.1:8188`). It builds API prompts in code, so there's no node graph to edit. It supports Krea 2 (RAW / Turbo) and MiniMax H3 Image (MOSS-Image and the Standard SDXL / Flux checkpoint engine were removed on 2026-11-25), with a LoRA chain of any length.
+**A prompt-first image studio for ComfyUI.** Write a prompt, stack LoRAs, press Generate. No node graph.
 
-React 19 + Vite + TypeScript, Tailwind v4, Radix primitives, Zustand (persisted), dnd-kit.
+[![Release](https://img.shields.io/github/v/release/yosbelak/comfy-studio?style=flat-square&color=ededed&labelColor=0a0a0a)](https://github.com/yosbelak/comfy-studio/releases/latest)
+![ComfyUI custom node](https://img.shields.io/badge/ComfyUI-custom%20node-ededed?style=flat-square&labelColor=0a0a0a)
+![Windows desktop](https://img.shields.io/badge/desktop-Windows%20%C2%B7%20Tauri-ededed?style=flat-square&labelColor=0a0a0a)
+![Phones](https://img.shields.io/badge/phones-installable%20web%20app-ededed?style=flat-square&labelColor=0a0a0a)
+
+[**Download**](https://github.com/yosbelak/comfy-studio/releases/latest) · [Install](#install) · [Features](#features) · [Development](#run)
+
+<img src="docs/screenshots/studio.webp" alt="Comfy Studio: a rendered Krea 2 image on the canvas, with the prompt composer underneath" width="100%">
+
+</div>
+
+## Features
+
+- **Two engines:** Krea 2 (RAW and Turbo) and MiniMax H3 Image at 4 MP, with an optional Krea 2 refine pass.
+- **LoRA stack** of any length: drag to reorder, bypass, set model and CLIP strength.
+- **Live previews** while it samples, with step progress, ETA and per-step timings saved with each image.
+- **Canvas:** zoom, pan, A/B split compare, PNG download, SeedVR2 upscale, copy the JSON metadata.
+- **Denoise:** run any image back through Krea 2 at a chosen strength, with a prompt written from the image.
+- **Interrogate:** get a prompt from any picture with a local Qwen3.5 9B.
+- **Expand:** turn a few words into a full cinematic Krea 2 prompt with the same local model.
+- **Library:** every render in one grid, kept with its prompt and settings.
+
+<table>
+  <tr>
+    <td width="68%"><img src="docs/screenshots/expand.webp" alt="Expand panel turning a short seed into a full prompt"><p align="center"><sub><b>Expand</b>: a few words become one full Krea 2 prompt</sub></p></td>
+    <td width="32%"><img src="docs/screenshots/mobile.webp" alt="Comfy Studio on a phone"><p align="center"><sub><b>Phone</b>: the same studio, installable to the home screen</sub></p></td>
+  </tr>
+</table>
+
+## Install
+
+Pick one. All three are the same app.
+
+| | How |
+| --- | --- |
+| **ComfyUI custom node** | Download `ComfyUI-Studio-v<version>.zip` from [Releases](https://github.com/yosbelak/comfy-studio/releases/latest), unzip it into `ComfyUI/custom_nodes/`, restart ComfyUI and open `http://127.0.0.1:8188/studio/` (or **Extensions → Open Comfy Studio**). No Python dependencies. |
+| **Windows desktop app** | Run `Comfy-Studio_<version>_x64-setup.exe` from [Releases](https://github.com/yosbelak/comfy-studio/releases/latest) (about 1.5 MB). It connects to your ComfyUI, can start ComfyUI from its folder, or can set up its own private engine. |
+| **Phone or tablet** | With the node installed, open `/studio/` on the device and use **Add to Home Screen** (see [Home-screen app](#home-screen-app-phones-tablets-pc)). |
+
+Which models each feature needs is listed in [package/README.md](package/README.md#what-each-feature-needs).
+
+## Built with
+
+React 19 + Vite + TypeScript, Tailwind v4, Radix primitives, Zustand (persisted), dnd-kit. Desktop: Rust + Tauri 2. The studio builds ComfyUI API prompts in code and only uses core ComfyUI nodes.
 
 ## Run
 
@@ -34,7 +81,7 @@ npm run package    # build + release/ComfyUI-Studio/ + release/ComfyUI-Studio-v<
 npm run desktop    # web build + src-tauri/target/release/bundle/nsis/Comfy Studio_<version>_x64-setup.exe
 ```
 
-- The Rust side runs a relay on `127.0.0.1:51888`. It serves the bundled page and forwards every other request, plus the `/ws` socket, to the chosen ComfyUI. Page and API share one origin, so ComfyUI's origin check and CORS never apply, and PCs without the studio node work too (the Bionic interrogator still needs the node on the server).
+- The Rust side runs a relay on `127.0.0.1:51888`. It serves the bundled page and forwards every other request, plus the `/ws` socket, to the chosen ComfyUI. Page and API share one origin, so ComfyUI's origin check and CORS never apply, and PCs without the studio node work too.
 - Click the connection pill in the top bar to set the ComfyUI address (`GET/POST /__desktop/server`, saved in `%APPDATA%\local.comfystudio.desktop\server.txt`). Another PC needs ComfyUI started with `--listen`.
 - **Built-in engine** (no ComfyUI install needed): on first run with nothing to connect to, the app offers to set up its own private ComfyUI. Setup downloads a pinned uv, ComfyUI `v0.46.3` (zip; an engine set up at an older tag offers the update), Python 3.12 and PyTorch cu130, plus ComfyUI's requirements, into `%LOCALAPPDATA%\local.comfystudio.desktop\engine` (about 4.6 GB; PyTorch 2.14.1 cu130 pinned; `curl.exe` and `tar.exe` come with Windows). The engine runs on `127.0.0.1:8190` with `--models-directory <your models folder>` and writes to `engine\output` (the **Open outputs** button). Every node the studio sends is core ComfyUI, so no custom nodes are installed. To change the pinned versions, edit `src-tauri/src/engine.rs`. Code: `engine.rs`, routes `/__desktop/engine/*`.
 - **Start ComfyUI from a folder** (same popover): pick the ComfyUI folder, or the portable / Easy-Install folder that holds it. The app finds `main.py` and its Python (`python_embeded`, `venv` or `.venv`) and offers the flags from the folder's own `.bat` launchers. From then on it starts ComfyUI hidden when it opens and stops it when it closes. If something already answers on the address (EZi, a .bat), it just connects and leaves that ComfyUI alone. It always adds `--port <the address's port> --disable-auto-launch`. The settings are in `launch.json` and the output in `comfyui.log`, both next to `server.txt`. Code: `src-tauri/src/launch.rs`.

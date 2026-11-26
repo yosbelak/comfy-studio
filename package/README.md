@@ -7,6 +7,8 @@ A creator-studio web UI that runs inside your ComfyUI server. You write a prompt
 - **Live previews** while sampling, plus step progress, ETA and the active node.
 - **Canvas:** zoom, pan and A/B split compare. One-click PNG download, SeedVR2 upscale and JSON metadata copy.
 - **Interrogate tab:** pick or paste an image and get a prompt for it from a local Qwen3.5 9B model.
+- **Expand tab:** turn a short idea into a full Krea 2 prompt with the same local Qwen3.5 9B.
+- **Denoise:** run any image back through Krea 2 at a chosen strength.
 
 ## Install
 
@@ -26,7 +28,7 @@ The studio reads your installed models from ComfyUI and lists only what it finds
 | --- | --- |
 | Krea 2 | A Krea 2 diffusion model, the Qwen3-VL 4B text encoder (type `krea2`) and a Krea 2 / Qwen-Image VAE |
 | H3 Image | The MiniMax H3 Image diffusion model, the Qwen3-VL 32B H3 text encoder (type `minimax`), the H3 image VAE, and ComfyUI's core `MiniMaxH3ImageConditioning` node (ComfyUI 0.45 or newer) |
-| Interrogate | A Qwen3.5 9B text encoder (e.g. `qwen3.5_9b_uncensored_int8_convrot`) in `models/text_encoders`, and ComfyUI's core `TextGenerate` node |
+| Interrogate, Expand | A Qwen3.5 9B text encoder (e.g. `qwen3.5_9b_uncensored_int8_convrot`) in `models/text_encoders`, and ComfyUI's core `TextGenerate` node |
 | Upscale | ComfyUI's core SeedVR2 nodes, a SeedVR2 model in `diffusion_models` and its VAE in `vae` |
 | Kitchen attention toggle | ComfyUI's `ModelAttentionBackend` node with comfy-kitchen (NVIDIA or AMD GPUs) |
 
