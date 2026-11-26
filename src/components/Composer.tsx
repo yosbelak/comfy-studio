@@ -9,7 +9,7 @@ import { useRuntime, useStudio } from '@/store/studio';
 import { PromptBox } from './RightDeck';
 import { Button, NumberInput, Tip } from './ui/primitives';
 
-export type Tool = 'settings' | 'denoise' | 'interrogate' | 'expand';
+export type Tool = 'settings' | 'denoise' | 'interrogate' | 'expand' | 'preferences';
 
 function Chip({ active, className, ...p }: React.ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean }) {
   return (

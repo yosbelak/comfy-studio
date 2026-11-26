@@ -6,6 +6,7 @@ import type { ApiPrompt, GenerationRequest, ImageRef, ProfileId, WsMessage } fro
 import { buildPrompt, buildUpscalePrompt, pickSeedVR2, profileBadge } from '@/lib/pipelines';
 import { useRuntime, useStudio } from '@/store/studio';
 import { comboOptions, comfy, ComfyPromptError } from './comfyClient';
+import { exifInputs, useExif } from './exif';
 import { captionFor } from './interrogate';
 import { describeNode, stageTimings } from '@/lib/stages';
 import { newId } from '@/lib/browser';
@@ -169,15 +170,18 @@ function nextSeed(profile: ProfileId): number {
   return seed;
 }
 
-/** Every SaveImage also writes a JPG with fixed "ComfyUI" camera EXIF (ComfyUI-DSLRExif). Skipped when the server lacks the node. */
+/** Every SaveImage also writes a JPG with the camera EXIF from Preferences (ComfyUI-DSLRExif). Skipped when turned off there or the server lacks the node. */
 function withDslrExif(prompt: ApiPrompt): ApiPrompt {
-  if (!useRuntime.getState().objectInfo?.SaveImageDSLRExif) return prompt;
+  const info = useRuntime.getState().objectInfo;
+  const prefs = useExif.getState();
+  if (!info?.SaveImageDSLRExif || !prefs.enabled) return prompt;
+  const exif = exifInputs(prefs, comboOptions(info, 'SaveImageDSLRExif', 'camera'));
   const out = { ...prompt };
   for (const [id, n] of Object.entries(prompt)) {
     if (n.class_type !== 'SaveImage') continue;
     out[`${id}_exif`] = {
       class_type: 'SaveImageDSLRExif',
-      inputs: { images: n.inputs.images, camera: 'ComfyUI', iso: 100, shutter: '1/250', aperture: 2.8, focal_length: 35, date_time: '', artist: '', quality: 95, filename_prefix: n.inputs.filename_prefix },
+      inputs: { images: n.inputs.images, ...exif, filename_prefix: n.inputs.filename_prefix },
       _meta: { title: 'DSLR EXIF JPG' },
     };
   }

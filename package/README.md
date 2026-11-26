@@ -9,6 +9,7 @@ A creator-studio web UI that runs inside your ComfyUI server. You write a prompt
 - **Interrogate tab:** pick or paste an image and get a prompt for it from a local Qwen3.5 9B model.
 - **Expand tab:** turn a short idea into a full Krea 2 prompt with the same local Qwen3.5 9B.
 - **Denoise:** run any image back through Krea 2 at a chosen strength.
+- **Preferences tab** (inside Settings on phones): the camera EXIF of the JPG copy saved with every future render. Needs the ComfyUI-DSLRExif node.
 
 ## Install
 

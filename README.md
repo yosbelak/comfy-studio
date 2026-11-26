@@ -24,6 +24,7 @@
 - **Interrogate:** get a prompt from any picture with a local Qwen3.5 9B.
 - **Expand:** turn a few words into a full cinematic Krea 2 prompt with the same local model.
 - **Library:** every render in one grid, kept with its prompt and settings.
+- **Preferences:** the camera EXIF (camera and lens, ISO, shutter, aperture, focal length, artist) written into the JPG copy of future renders.
 
 <table>
   <tr>

@@ -1,6 +1,6 @@
 import * as Popover from '@radix-ui/react-popover';
 import * as RTooltip from '@radix-ui/react-tooltip';
-import { Cpu, Image as ImageIcon, LayoutGrid, PenLine, RefreshCw, ScanText, SlidersHorizontal, Sparkles, Trash, Wand2, X } from 'lucide-react';
+import { Cpu, Image as ImageIcon, LayoutGrid, PenLine, RefreshCw, ScanText, Settings2, SlidersHorizontal, Sparkles, Trash, Wand2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import {
@@ -25,6 +25,7 @@ import { Composer, type Tool } from './Composer';
 import { Gallery } from './Gallery';
 import { useIsMobile, useMediaQuery } from './hooks';
 import { InterrogatePanel } from './InterrogatePanel';
+import { PreferencesPanel } from './PreferencesPanel';
 import { EnginePills, EngineSettings, PresetList } from './LeftSidebar';
 import { DimensionsPanel, LoraStack, SamplingPanel } from './RightDeck';
 import { Button, IconButton, Tip } from './ui/primitives';
@@ -66,6 +67,7 @@ const TOOLS: { id: Tool; label: string; icon: typeof Cpu }[] = [
   { id: 'denoise', label: 'Denoise', icon: Wand2 },
   { id: 'interrogate', label: 'Interrogate', icon: ScanText },
   { id: 'expand', label: 'Expand', icon: Sparkles },
+  { id: 'preferences', label: 'Preferences', icon: Settings2 },
 ];
 
 /** Everything the settings drawer holds, in working order. */
@@ -85,6 +87,7 @@ function SettingsContent() {
 function ToolContent({ tool }: { tool: Tool }) {
   if (tool === 'interrogate') return <InterrogatePanel onUse={() => {}} />;
   if (tool === 'expand') return <ExpandPanel onUse={() => {}} />;
+  if (tool === 'preferences') return <PreferencesPanel />;
   if (tool === 'denoise') return <DenoisePanel />;
   return <SettingsContent />;
 }
@@ -218,6 +221,8 @@ function MobileViews() {
               <EnginePills className="grid w-full grid-cols-2" />
             </div>
             <SettingsContent />
+            {/* phones: Preferences sits under Settings instead of a 7th bottom tab */}
+            <PreferencesPanel />
           </>
         )}
         {view === 'denoise' && <DenoisePanel />}
@@ -225,7 +230,7 @@ function MobileViews() {
         {view === 'expand' && <ExpandPanel onUse={() => setView('create')} />}
         {view === 'gallery' && <Gallery onOpen={() => setView('create')} />}
       </div>
-      {view === 'create' && <Composer onTool={(t) => setView(t)} />}
+      {view === 'create' && <Composer onTool={(t) => setView(t === 'preferences' ? 'settings' : t)} />}
       <nav aria-label="Sections" className="grid shrink-0 grid-cols-6 border-t border-ink-800 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
         {MOBILE_TABS.map(({ id, label, icon: Icon }) => (
           <button
