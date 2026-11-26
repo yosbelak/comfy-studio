@@ -10,7 +10,7 @@
 
 [**Download**](https://github.com/yosbelak/comfy-studio/releases/latest) · [Install](#install) · [Features](#features) · [Development](#run)
 
-<img src="docs/screenshots/studio.webp" alt="Comfy Studio: a rendered Krea 2 image on the canvas, with the prompt composer underneath" width="100%">
+<img src="docs/screenshots/studio.webp" alt="Comfy Studio: an H3 Image render on the canvas, with its prompt in the composer underneath" width="100%">
 
 </div>
 
@@ -27,10 +27,12 @@
 
 <table>
   <tr>
-    <td width="68%"><img src="docs/screenshots/expand.webp" alt="Expand panel turning a short seed into a full prompt"><p align="center"><sub><b>Expand</b>: a few words become one full Krea 2 prompt</sub></p></td>
+    <td width="68%"><img src="docs/screenshots/expand.webp" alt="Expand panel turning a short seed into a full prompt"><p align="center"><sub><b>Expand</b>: a few words become one full prompt, rendered here on H3 Image</sub></p></td>
     <td width="32%"><img src="docs/screenshots/mobile.webp" alt="Comfy Studio on a phone"><p align="center"><sub><b>Phone</b>: the same studio, installable to the home screen</sub></p></td>
   </tr>
 </table>
+
+<p align="center"><img src="docs/screenshots/library.webp" alt="Library grid of H3 Image renders" width="100%"><br><sub><b>Library</b>: every render, kept with its prompt and settings. All screenshots: H3 Image, Editorial 4 MP preset.</sub></p>
 
 ## Install
 

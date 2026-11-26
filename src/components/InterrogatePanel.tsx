@@ -1,4 +1,4 @@
-import { ClipboardPaste, Copy, ImagePlus, RefreshCw, Undo2, Wand2 } from 'lucide-react';
+import { ClipboardPaste, Copy, ImagePlus, RefreshCw, ScanText, Undo2, Wand2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { Thumb } from './Thumb';
@@ -64,14 +64,9 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
   const selected = history.find((h) => h.id === selectedId) ?? history[0];
   const selectedImg = selected?.images[0];
 
-  // picking an image on the canvas/filmstrip interrogates it; reopening the tab keeps an uploaded pick
-  const selKey = selectedImg ? `${selectedImg.subfolder}/${selectedImg.filename}` : null;
-  const lastSel = useRef(ref ? selKey : null);
-  useEffect(() => {
-    if (!selectedImg || selKey === lastSel.current) return;
-    lastSel.current = selKey;
-    void interrogate(selectedImg);
-  }, [selKey]);
+  // picking a filmstrip image only selects it (user's call, 2026-11-26); captioning it is a button
+  const key = (r: { subfolder: string; filename: string } | null | undefined) => (r ? `${r.subfolder}/${r.filename}` : '');
+  const canvasIsNew = !!selectedImg && key(selectedImg) !== key(ref);
 
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -131,8 +126,13 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
         </button>
         <input ref={file} type="file" accept="image/*" hidden onChange={(e) => (pick(e.target.files?.[0]), (e.target.value = ''))} />
         <p className="flex items-center gap-1.5 text-[11.5px] text-ink-500">
-          <ClipboardPaste className="size-3" /> Ctrl+V pastes an image. Picking a filmstrip image captions it too.
+          <ClipboardPaste className="size-3" /> Ctrl+V pastes an image.
         </p>
+        {canvasIsNew && (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void interrogate(selectedImg)}>
+            <ScanText className="size-3.5" /> Caption the canvas image
+          </Button>
+        )}
 
         {models.length > 1 && <ModelRadios label="Interrogator" hint="bigger = more detail, slower" models={models} active={active} disabled={busy} onPick={chooseModel} />}
 
