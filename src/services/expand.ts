@@ -1,12 +1,12 @@
 /**
- * Prompt expander: a short seed becomes one Krea 2 prompt, written by the installed
- * Qwen3.5 9B (the same model Interrogate uses). Output is capped at ~250 words: past
- * ~350 words Krea 2 in ComfyUI breaks or degrades (ComfyUI #14782).
+ * Prompt expander: a short seed becomes one Krea 2 prompt, written by the selected
+ * prompt model (installed Qwen3.5 9B or mradermacher's Qwen3.8 27B via LM Studio).
+ * Output is capped at ~250 words: past ~350 words Krea 2 in ComfyUI breaks or degrades (ComfyUI #14782).
  */
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { ApiPrompt } from '@/types/comfy';
-import { type Captioner, runText } from './interrogate';
+import { type Captioner, currentExpander, isQwen38, runQwen38Chat, runText } from './interrogate';
 
 export const MAX_WORDS = 250;
 export const BREAK_WORDS = 350;
@@ -85,7 +85,18 @@ export async function expand(): Promise<void> {
   const startedAt = Date.now();
   useExpand.setState({ status: 'running', error: '', startedAt });
   try {
-    const result = capWords(cleanExpansion(await runText((c) => buildExpandPrompt(seed, c))));
+    const c = currentExpander();
+    const raw = isQwen38(c.clip_name)
+      ? await runQwen38Chat({
+          system: systemPrompt(),
+          prompt: `Seed:\n${seed}`,
+          max_tokens: 768,
+          temperature: 0.7,
+          top_p: 0.9,
+          top_k: 40,
+        })
+      : await runText((cap) => buildExpandPrompt(seed, cap), c);
+    const result = capWords(cleanExpansion(raw));
     if (useExpand.getState().startedAt !== startedAt) return;
     if (!result) throw new Error('The model returned no text.');
     useExpand.setState({ result, status: 'done' });

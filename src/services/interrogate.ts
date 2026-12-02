@@ -13,6 +13,20 @@ export interface Captioner {
   type: string;
 }
 
+/** Local LM Studio backends (GGUF + mmproj for vision). */
+export const QWEN38_27B_MODEL = 'minimax-h3-prompt-rewriter-qwen3.8-27b-ref2va-heretic';
+export const QWEN38_27B_ID = `lmstudio:${QWEN38_27B_MODEL}`;
+export const QWEN38_27B_CAPTIONER: Captioner = { clip_name: QWEN38_27B_ID, type: 'lmstudio' };
+
+export const JOYCAPTION_MODEL = 'llama-joycaption-beta-one-hf-llava';
+export const JOYCAPTION_ID = `lmstudio:${JOYCAPTION_MODEL}`;
+export const JOYCAPTION_CAPTIONER: Captioner = { clip_name: JOYCAPTION_ID, type: 'lmstudio' };
+
+export const isLmStudioModel = (name: string) => name.startsWith('lmstudio:');
+export const lmStudioModelName = (name: string) => name.slice('lmstudio:'.length);
+export const isQwen38 = (name: string) => name === QWEN38_27B_ID;
+export const isJoyCaption = (name: string) => name === JOYCAPTION_ID;
+
 /**
  * Text encoders that can caption, with the CLIPLoader type that keeps their vision tower and LM head:
  * Qwen3-VL 4B as krea2, 8B as qwen_image, Qwen3.5 (MOSS's encoder, also a VLM) as moss_image.
@@ -27,23 +41,47 @@ export function captionerOptions(clipFiles: string[]): Captioner[] {
   });
 }
 
-/** The Interrogate tab only offers Qwen3.5 9B. */
-export const interrogatorOptions = (clipFiles: string[]) => captionerOptions(clipFiles).filter((c) => /qwen3.?5.*9b/i.test(c.clip_name));
+/** Interrogate offers installed Qwen3.5 9B text encoders plus LM Studio VLMs (Qwen3.8 27B & JoyCaption Beta One). */
+export const interrogatorOptions = (clipFiles: string[], includeLmStudio = true): Captioner[] => {
+  const local = captionerOptions(clipFiles).filter((c) => /qwen3.?5.*9b/i.test(c.clip_name));
+  return includeLmStudio ? [...local, QWEN38_27B_CAPTIONER, JOYCAPTION_CAPTIONER] : local;
+};
 
-/** `preferred` if it is an installed Qwen3.5 9B, else the uncensored one, else the first. */
-export function pickCaptioner(clipFiles: string[], preferred = ''): Captioner | null {
-  const usable = interrogatorOptions(clipFiles);
+/** Expand offers installed Qwen3.5 9B plus Qwen3.8 27B (text-only prompt expansion). */
+export const expanderOptions = (clipFiles: string[], includeLmStudio = true): Captioner[] => {
+  const local = captionerOptions(clipFiles).filter((c) => /qwen3.?5.*9b/i.test(c.clip_name));
+  return includeLmStudio ? [...local, QWEN38_27B_CAPTIONER] : local;
+};
+
+/** `preferred` if available, else the uncensored Qwen3.5 9B, else the first available option. */
+export function pickCaptioner(clipFiles: string[], preferred = '', includeLmStudio = true): Captioner | null {
+  const usable = interrogatorOptions(clipFiles, includeLmStudio);
   const by = (f: (n: string) => boolean) => usable.find((c) => f(c.clip_name));
   return by((n) => n === preferred) ?? by((n) => /uncensored/i.test(n)) ?? usable[0] ?? null;
 }
 
-/** "Qwen3.5 9B · int8" style label from a file name. */
+/** Pick the active model for Expand (falls back from JoyCaption to Qwen3.5 9B / Qwen3.8 27B). */
+export function pickExpander(clipFiles: string[], preferred = '', includeLmStudio = true): Captioner | null {
+  const usable = expanderOptions(clipFiles, includeLmStudio);
+  const by = (f: (n: string) => boolean) => usable.find((c) => f(c.clip_name));
+  return by((n) => n === preferred) ?? by((n) => /uncensored/i.test(n)) ?? usable[0] ?? null;
+}
+
+/** "Qwen3.5 9B · int8", "Qwen3.8 27B Heretic", or "JoyCaption Beta One" label from a model id or file name. */
 export const captionerLabel = (name: string) => {
+  if (isQwen38(name)) return 'Qwen3.8 27B Heretic';
+  if (isJoyCaption(name)) return 'JoyCaption Beta One';
   const m = name.match(/qwen(\d)(?:\.?(\d))?(?:[-_. ]?(vl))?/i);
   const family = m ? `Qwen${m[1]}${m[2] ? `.${m[2]}` : ''}${m[3] ? '-VL' : ''}` : name;
   const size = name.match(/(\d+(?:\.\d+)?)b(?![a-z])/i)?.[1];
   const tail = /int8/i.test(name) ? 'int8' : /fp16|bf16/i.test(name) ? 'fp16' : 'full';
   return `${family}${size ? ` ${size}B` : ''}${/heretic/i.test(name) ? ' Heretic' : ''} · ${tail}`;
+};
+
+export const captionerSubLabel = (name: string) => {
+  if (isQwen38(name)) return 'mradermacher · LM Studio';
+  if (isJoyCaption(name)) return 'Q8_0 · NSFW · LM Studio';
+  return name.replace(/\.safetensors$/, '');
 };
 
 const INSTRUCTION =
@@ -91,8 +129,10 @@ interface InterrogateState {
   startedAt: number;
   /** captions by captioner + image, so re-picking an image is instant */
   cache: Record<string, string>;
-  /** chosen captioner file; '' = fastest installed */
+  /** chosen captioner file or QWEN38_27B_ID; '' = default */
   captioner: string;
+  /** whether /studio/llm/status reports LM Studio / lms available */
+  qwen38Available: boolean;
   setCaption: (caption: string) => void;
 }
 
@@ -108,17 +148,72 @@ export const useInterrogate = create<InterrogateState>()(
       startedAt: 0,
       cache: {},
       captioner: '',
+      qwen38Available: true,
       setCaption: (caption) => set({ caption }),
     }),
-    // version 2: reset the stored pick once (only Qwen3.5 9B is offered now; old 4B/8B/Bionic picks are dropped)
+    // version 2: reset the stored pick once (old 4B/8B/Bionic picks are dropped)
     { name: 'comfy-studio-interrogate', version: 2, migrate: () => ({ captioner: '' }), partialize: (s) => ({ captioner: s.captioner }) },
   ),
 );
 
-function currentCaptioner(): Captioner {
-  const c = pickCaptioner(comboOptions(useRuntime.getState().objectInfo, 'CLIPLoader', 'clip_name'), useInterrogate.getState().captioner);
-  if (!c) throw new Error('No Qwen3.5 9B in models/text_encoders. Add it to interrogate images.');
+let statusChecked = false;
+export async function refreshQwen38Status(force = false): Promise<boolean> {
+  if (statusChecked && !force) return useInterrogate.getState().qwen38Available;
+  statusChecked = true;
+  try {
+    const r = await fetch(`${comfy.baseUrl}/studio/llm/status`);
+    if (!r.ok) return useInterrogate.getState().qwen38Available;
+    const data = (await r.json()) as { available?: boolean };
+    const available = data.available !== false;
+    useInterrogate.setState({ qwen38Available: available });
+    return available;
+  } catch {
+    return useInterrogate.getState().qwen38Available;
+  }
+}
+
+export function currentCaptioner(): Captioner {
+  const { captioner, qwen38Available } = useInterrogate.getState();
+  const c = pickCaptioner(comboOptions(useRuntime.getState().objectInfo, 'CLIPLoader', 'clip_name'), captioner, qwen38Available);
+  if (!c) throw new Error('No Qwen3.5 9B in models/text_encoders and LM Studio Qwen3.8 27B is unavailable.');
   return c;
+}
+
+export function currentExpander(): Captioner {
+  const { captioner, qwen38Available } = useInterrogate.getState();
+  const c = pickExpander(comboOptions(useRuntime.getState().objectInfo, 'CLIPLoader', 'clip_name'), captioner, qwen38Available);
+  if (!c) throw new Error('No Qwen3.5 9B in models/text_encoders and LM Studio Qwen3.8 27B is unavailable.');
+  return c;
+}
+
+export interface Qwen38ChatRequest {
+  model?: string;
+  system?: string;
+  prompt: string;
+  image?: ImageRef;
+  max_tokens?: number;
+  temperature?: number;
+  top_p?: number;
+  top_k?: number;
+}
+
+/** Run an LM Studio VLM/LLM (Qwen3.8 27B or JoyCaption Beta One) through /studio/llm/chat. */
+export async function runQwen38Chat(req: Qwen38ChatRequest): Promise<string> {
+  const res = await fetch(`${comfy.baseUrl}/studio/llm/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: QWEN38_27B_MODEL, ...req }),
+  });
+  let data: { text?: string; error?: string } = {};
+  try {
+    data = (await res.json()) as { text?: string; error?: string };
+  } catch {
+    // non-JSON error body
+  }
+  if (!res.ok) {
+    throw new Error(data.error || `LM Studio request failed (HTTP ${res.status})`);
+  }
+  return String(data.text ?? '').trim();
 }
 
 /** Queue one TextGenerate graph and resolve with the text from its PreviewAny `out` node. */
@@ -152,11 +247,22 @@ export async function runText(build: (c: Captioner) => ApiPrompt, captioner: Cap
 }
 
 function captionText(ref: ImageRef): Promise<string> {
-  return runText((c) => buildInterrogatePrompt(ref, c));
+  const c = currentCaptioner();
+  if (isLmStudioModel(c.clip_name)) {
+    const model = lmStudioModelName(c.clip_name);
+    const system = isJoyCaption(c.clip_name) ? 'You are a helpful image captioner.' : '';
+    return runQwen38Chat({ model, system, prompt: INSTRUCTION, image: ref, max_tokens: 512, temperature: 0.2, top_p: 0.85, top_k: 20 });
+  }
+  return runText((cap) => buildInterrogatePrompt(ref, cap), c);
 }
 
 function rewriteText(prompt: string, change: string): Promise<string> {
-  return runText((c) => buildModifyPrompt(prompt, change, c));
+  const c = currentCaptioner();
+  if (isLmStudioModel(c.clip_name)) {
+    const model = lmStudioModelName(c.clip_name);
+    return runQwen38Chat({ model, prompt: modifyInstruction(prompt, change), max_tokens: 768, temperature: 0.2, top_p: 0.85, top_k: 20 });
+  }
+  return runText((cap) => buildModifyPrompt(prompt, change, cap), c);
 }
 
 /** Caption with the Interrogate tab's model, cached per model + image (the same cache that tab uses). */

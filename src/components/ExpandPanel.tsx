@@ -1,22 +1,32 @@
 import { ArrowDownToLine, Copy, Sparkles } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { copyText } from '@/lib/browser';
 import { cn } from '@/lib/cn';
 import { BREAK_WORDS, countWords, expand, MAX_WORDS, useExpand } from '@/services/expand';
-import { interrogatorOptions } from '@/services/interrogate';
+import { expanderOptions, isQwen38, pickExpander, refreshQwen38Status, useInterrogate } from '@/services/interrogate';
 import { useRuntime, useStudio } from '@/store/studio';
 import { useCombo } from './hooks';
+import { ModelRadios } from './InterrogatePanel';
 import { Button, FieldLabel, Section } from './ui/primitives';
 
 /** Short seed in, one composed Krea 2 prompt out (capped at 250 words). */
 export function ExpandPanel({ onUse }: { onUse: () => void }) {
   const { seed, result, status, error, startedAt } = useExpand();
-  const active = interrogatorOptions(useCombo('CLIPLoader', 'clip_name')).length > 0;
+  const captioner = useInterrogate((s) => s.captioner);
+  const qwen38Available = useInterrogate((s) => s.qwen38Available);
+  const clips = useCombo('CLIPLoader', 'clip_name');
+  const models = useMemo(() => expanderOptions(clips, qwen38Available).map((c) => c.clip_name), [clips, qwen38Available]);
+  const activeModel = useMemo(() => pickExpander(clips, captioner, qwen38Available)?.clip_name, [clips, captioner, qwen38Available]);
+  const active = !!activeModel;
+  const usingQwen38 = isQwen38(activeModel ?? '');
   const positive = useStudio((s) => s.positive);
   const setPrompt = useStudio((s) => s.setPrompt);
   const notify = useRuntime((s) => s.notify);
   const busy = status === 'running';
   const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    void refreshQwen38Status();
+  }, []);
   useEffect(() => {
     if (!busy) return;
     const t = setInterval(() => setNow(Date.now()), 250);
@@ -55,7 +65,18 @@ export function ExpandPanel({ onUse }: { onUse: () => void }) {
           </div>
         </div>
 
-        {!active && <p className="text-[11.5px] text-danger">No Qwen3.5 9B in models/text_encoders. Expand uses the same model as Interrogate.</p>}
+        {models.length > 1 && (
+          <ModelRadios
+            label="Model"
+            hint="shared with Interrogate"
+            models={models}
+            active={activeModel}
+            disabled={busy}
+            onPick={(name) => useInterrogate.setState({ captioner: name })}
+          />
+        )}
+
+        {!active && <p className="text-[11.5px] text-danger">No Qwen3.5 9B in models/text_encoders and LM Studio Qwen3.8 27B is unavailable.</p>}
 
         <div>
           <FieldLabel
@@ -69,7 +90,7 @@ export function ExpandPanel({ onUse }: { onUse: () => void }) {
               ) : undefined
             }
           >
-            {busy ? 'Writing prompt…' : 'Expanded prompt'}
+            {busy ? (usingQwen38 ? 'Writing prompt (Qwen3.8 27B)…' : 'Writing prompt…') : 'Expanded prompt'}
           </FieldLabel>
           <div className="relative">
             <textarea

@@ -73,7 +73,27 @@ async def main():
         for params in ({"filename": "__init__.py", "subfolder": "..", "type": "output"}, {"filename": "a.png", "subfolder": "sub", "type": "models"}):
             r = await client.get("/studio/thumb", params=params)
             assert r.status in (400, 404), (params, r.status)
-    print(f"ok: /studio/ serves index + {len(assets)} assets")
+        # Qwen3.8 27B LM Studio routes: status + chat validation + mocked completion
+        r = await client.get("/studio/llm/status")
+        assert r.status == 200, r.status
+        st = await r.json()
+        assert "available" in st and "model" in st, st
+        r = await client.post("/studio/llm/chat", json={"prompt": ""})
+        assert r.status == 400, r.status
+        orig_chat = mod.qwen_llm.chat_completion
+        try:
+            seen = {}
+            def fake_chat(**kw):
+                seen.update(kw)
+                return {"text": "A dense paragraph.", "model": kw["model"], "ms": 42}
+            mod.qwen_llm.chat_completion = fake_chat
+            r = await client.post("/studio/llm/chat", json={"prompt": "Describe", "image": {"filename": "a.png", "subfolder": "sub", "type": "output"}})
+            assert r.status == 200, r.status
+            body = await r.json()
+            assert body["text"] == "A dense paragraph." and seen["image_path"].name == "a.png", (body, seen)
+        finally:
+            mod.qwen_llm.chat_completion = orig_chat
+    print(f"ok: /studio/ serves index + {len(assets)} assets + /studio/llm/*")
 
 
 asyncio.run(main())

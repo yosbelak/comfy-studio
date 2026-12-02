@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { Thumb } from './Thumb';
 import { estimateTokens } from '@/lib/text';
-import { captionerLabel, interrogate, interrogateFile, interrogatorOptions, modifyCaption, pickCaptioner, useInterrogate } from '@/services/interrogate';
+import { captionerLabel, captionerSubLabel, interrogate, interrogateFile, interrogatorOptions, isJoyCaption, isQwen38, modifyCaption, pickCaptioner, refreshQwen38Status, useInterrogate } from '@/services/interrogate';
 import { useRuntime, useStudio } from '@/store/studio';
 import { useCombo } from './hooks';
 import { Button, FieldLabel, Section } from './ui/primitives';
@@ -31,7 +31,7 @@ export function ModelRadios({ label, hint, models, active, disabled, onPick }: {
               )}
             >
               <span className="block text-[11.5px] font-medium">{captionerLabel(m)}</span>
-              <span className="block truncate font-mono text-[10px] opacity-60">{m.replace(/\.safetensors$/, '')}</span>
+              <span className="block truncate font-mono text-[10px] opacity-60">{captionerSubLabel(m)}</span>
             </button>
           );
         })}
@@ -45,10 +45,14 @@ export function ModelRadios({ label, hint, models, active, disabled, onPick }: {
  * While this tab is open, selecting a filmstrip image interrogates that image.
  */
 export function InterrogatePanel({ onUse }: { onUse: () => void }) {
-  const { ref, status, task, caption, previous, error, startedAt, captioner, setCaption } = useInterrogate();
+  const { ref, status, task, caption, previous, error, startedAt, captioner, qwen38Available, setCaption } = useInterrogate();
   const clips = useCombo('CLIPLoader', 'clip_name');
-  const models = useMemo(() => interrogatorOptions(clips).map((c) => c.clip_name), [clips]);
-  const active = useMemo(() => pickCaptioner(clips, captioner)?.clip_name, [clips, captioner]);
+  const models = useMemo(() => interrogatorOptions(clips, qwen38Available).map((c) => c.clip_name), [clips, qwen38Available]);
+  const active = useMemo(() => pickCaptioner(clips, captioner, qwen38Available)?.clip_name, [clips, captioner, qwen38Available]);
+  const runningTag = isQwen38(active ?? '') ? ' (Qwen3.8 27B)' : isJoyCaption(active ?? '') ? ' (JoyCaption)' : '';
+  useEffect(() => {
+    void refreshQwen38Status();
+  }, []);
   const [change, setChange] = useState('');
   const busy = status === 'running';
   const ready = !busy && !!caption.trim();
@@ -138,7 +142,7 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
 
         <div>
           <FieldLabel hint={busy ? `${((now - startedAt) / 1000).toFixed(0)} s` : caption ? `≈${estimateTokens(caption)} tok` : undefined}>
-            {busy ? (task === 'modify' ? 'Rewriting prompt…' : 'Reading image…') : 'Caption'}
+            {busy ? (task === 'modify' ? `Rewriting prompt${runningTag}…` : `Reading image${runningTag}…`) : 'Caption'}
           </FieldLabel>
           <div className="relative">
             <textarea
