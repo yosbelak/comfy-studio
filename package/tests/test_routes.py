@@ -39,7 +39,7 @@ def load_package(routes):
 async def main():
     routes = web.RouteTableDef()
     mod = load_package(routes)
-    assert mod.NODE_CLASS_MAPPINGS == {} and mod.WEB_DIRECTORY == "./web"
+    assert "StudioLMStudioChat" in mod.NODE_CLASS_MAPPINGS and mod.WEB_DIRECTORY == "./web"
     app = web.Application()
     app.add_routes(routes)
     async with TestClient(TestServer(app)) as client:
@@ -91,6 +91,11 @@ async def main():
             assert r.status == 200, r.status
             body = await r.json()
             assert body["text"] == "A dense paragraph." and seen["image_path"].name == "a.png", (body, seen)
+            # queueable ComfyUI node StudioLMStudioChat
+            seen.clear()
+            node = mod.NODE_CLASS_MAPPINGS["StudioLMStudioChat"]()
+            out_tuple = node.run(prompt="Seed:\ncafe", model="llama-joycaption-beta-one-hf-llava", system="sys", seed=123)
+            assert out_tuple == ("A dense paragraph.",) and seen["model"] == "llama-joycaption-beta-one-hf-llava", (out_tuple, seen)
         finally:
             mod.qwen_llm.chat_completion = orig_chat
     print(f"ok: /studio/ serves index + {len(assets)} assets + /studio/llm/*")

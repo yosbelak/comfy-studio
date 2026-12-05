@@ -1,13 +1,124 @@
-import { ClipboardPaste, Copy, ImagePlus, RefreshCw, ScanText, Undo2, Wand2 } from 'lucide-react';
+import { ClipboardPaste, Copy, ImagePlus, RefreshCw, ScanText, Undo2, Wand2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { Thumb } from './Thumb';
 import { estimateTokens } from '@/lib/text';
-import { captionerLabel, captionerSubLabel, interrogate, interrogateFile, interrogatorOptions, isJoyCaption, isQwen38, modifyCaption, pickCaptioner, refreshQwen38Status, useInterrogate } from '@/services/interrogate';
+import {
+  cancelInterrogateJob,
+  captionerLabel,
+  captionerSubLabel,
+  clearInterrogateQueue,
+  interrogate,
+  interrogateFile,
+  interrogatorOptions,
+  isJoyCaption,
+  isQwen38,
+  modifyCaption,
+  pickCaptioner,
+  refreshQwen38Status,
+  selectInterrogateJob,
+  type TextWorkStatus,
+  useInterrogate,
+} from '@/services/interrogate';
 import { useRuntime, useStudio } from '@/store/studio';
 import { useCombo } from './hooks';
 import { Button, FieldLabel, Section } from './ui/primitives';
 import { copyText } from '@/lib/browser';
+
+export interface WorkQueueItem {
+  id: string;
+  label: string;
+  model: string;
+  status: TextWorkStatus;
+  error?: string;
+}
+
+const STATUS_DOT: Record<TextWorkStatus, string> = {
+  queued: 'bg-ink-400',
+  running: 'animate-pulse bg-accent',
+  done: 'bg-emerald-400',
+  error: 'bg-danger',
+  interrupted: 'bg-ink-500',
+};
+
+const STATUS_TEXT: Record<TextWorkStatus, string> = {
+  queued: 'Queued',
+  running: 'Running',
+  done: 'Done',
+  error: 'Error',
+  interrupted: 'Stopped',
+};
+
+/** Compact queue list shared by Interrogate and Expand panels. */
+export function WorkQueueList({
+  items,
+  activeId,
+  onSelect,
+  onCancel,
+  onClear,
+}: {
+  items: WorkQueueItem[];
+  activeId: string | null;
+  onSelect: (id: string) => void;
+  onCancel: (id: string) => void;
+  onClear: () => void;
+}) {
+  if (items.length === 0) return null;
+  const activeCount = items.filter((i) => i.status === 'queued' || i.status === 'running').length;
+  const hasFinished = items.some((i) => i.status !== 'queued' && i.status !== 'running');
+  return (
+    <div>
+      <FieldLabel
+        hint={
+          <span className="flex items-center gap-2">
+            {activeCount > 0 && <span>{activeCount} active</span>}
+            {hasFinished && (
+              <button type="button" onClick={onClear} className="text-ink-400 hover:text-ink-200">
+                Clear
+              </button>
+            )}
+          </span>
+        }
+      >
+        Queue
+      </FieldLabel>
+      <div className="max-h-40 space-y-1 overflow-y-auto pr-0.5">
+        {items.map((item) => {
+          const selected = item.id === activeId;
+          const pending = item.status === 'queued' || item.status === 'running';
+          return (
+            <div
+              key={item.id}
+              className={cn(
+                'flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11.5px] transition-colors',
+                selected ? 'border-accent/60 bg-accent/10' : 'border-ink-800 bg-ink-950/70 hover:border-ink-700',
+              )}
+            >
+              <button type="button" onClick={() => onSelect(item.id)} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                <span className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[item.status])} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-ink-200">{item.label}</span>
+                  <span className="block truncate font-mono text-[10px] text-ink-500">
+                    {captionerLabel(item.model)} · {STATUS_TEXT[item.status]}
+                  </span>
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onCancel(item.id)}
+                title={pending ? 'Cancel job' : 'Remove from list'}
+                aria-label={pending ? 'Cancel job' : 'Remove from list'}
+                className="shrink-0 rounded p-0.5 text-ink-500 hover:bg-ink-800 hover:text-ink-200"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 /** Model choice as a grid of radio cards (ComfyUI text-encoder files). */
 export function ModelRadios({ label, hint, models, active, disabled, onPick }: { label: string; hint?: string; models: string[]; active?: string | null; disabled?: boolean; onPick: (m: string) => void }) {
@@ -45,7 +156,7 @@ export function ModelRadios({ label, hint, models, active, disabled, onPick }: {
  * While this tab is open, selecting a filmstrip image interrogates that image.
  */
 export function InterrogatePanel({ onUse }: { onUse: () => void }) {
-  const { ref, status, task, caption, previous, error, startedAt, captioner, qwen38Available, setCaption } = useInterrogate();
+  const { ref, status, task, caption, previous, error, startedAt, captioner, qwen38Available, queue, activeJobId, setCaption } = useInterrogate();
   const clips = useCombo('CLIPLoader', 'clip_name');
   const models = useMemo(() => interrogatorOptions(clips, qwen38Available).map((c) => c.clip_name), [clips, qwen38Available]);
   const active = useMemo(() => pickCaptioner(clips, captioner, qwen38Available)?.clip_name, [clips, captioner, qwen38Available]);
@@ -54,8 +165,9 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
     void refreshQwen38Status();
   }, []);
   const [change, setChange] = useState('');
-  const busy = status === 'running';
-  const ready = !busy && !!caption.trim();
+  const working = status === 'running' || status === 'queued';
+  const activeQueueCount = queue.filter((j) => j.status === 'queued' || j.status === 'running').length;
+  const ready = !!caption.trim();
   const history = useStudio((s) => s.history);
   const setPrompt = useStudio((s) => s.setPrompt);
   const positive = useStudio((s) => s.positive);
@@ -85,15 +197,15 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
   }, []);
 
   useEffect(() => {
-    if (status !== 'running') return;
+    if (!working) return;
     const t = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(t);
-  }, [status]);
+  }, [working]);
 
   const pick = (f?: File | null) => f && f.type.startsWith('image/') && void interrogateFile(f);
   const chooseModel = (name: string) => {
     useInterrogate.setState({ captioner: name });
-    if (ref && !busy) void interrogate(ref);
+    if (ref) void interrogate(ref);
   };
   const applyChange = () => change.trim() && ready && void modifyCaption(change);
   const use = (append: boolean) => {
@@ -133,33 +245,46 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
           <ClipboardPaste className="size-3" /> Ctrl+V pastes an image.
         </p>
         {canvasIsNew && (
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void interrogate(selectedImg)}>
-            <ScanText className="size-3.5" /> Caption the canvas image
+          <Button size="sm" variant="outline" onClick={() => void interrogate(selectedImg)}>
+            <ScanText className="size-3.5" /> {activeQueueCount > 0 ? 'Queue canvas image' : 'Caption the canvas image'}
           </Button>
         )}
 
-        {models.length > 1 && <ModelRadios label="Interrogator" hint="bigger = more detail, slower" models={models} active={active} disabled={busy} onPick={chooseModel} />}
+        {models.length > 1 && <ModelRadios label="Interrogator" hint="bigger = more detail, slower" models={models} active={active} onPick={chooseModel} />}
+
+        <WorkQueueList
+          items={queue}
+          activeId={activeJobId}
+          onSelect={selectInterrogateJob}
+          onCancel={(id) => void cancelInterrogateJob(id)}
+          onClear={clearInterrogateQueue}
+        />
 
         <div>
-          <FieldLabel hint={busy ? `${((now - startedAt) / 1000).toFixed(0)} s` : caption ? `≈${estimateTokens(caption)} tok` : undefined}>
-            {busy ? (task === 'modify' ? `Rewriting prompt${runningTag}…` : `Reading image${runningTag}…`) : 'Caption'}
+          <FieldLabel hint={working ? `${((now - startedAt) / 1000).toFixed(0)} s` : caption ? `≈${estimateTokens(caption)} tok` : undefined}>
+            {status === 'queued'
+              ? `Queued${runningTag}…`
+              : status === 'running'
+                ? task === 'modify'
+                  ? `Rewriting prompt${runningTag}…`
+                  : `Reading image${runningTag}…`
+                : 'Caption'}
           </FieldLabel>
           <div className="relative">
             <textarea
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
               rows={9}
-              readOnly={busy}
-              placeholder={busy ? '' : 'The prompt for the picked image appears here. You can also type or paste any prompt to modify it.'}
+              placeholder={working ? '' : 'The prompt for the picked image appears here. You can also type or paste any prompt to modify it.'}
               className="block w-full resize-y rounded-lg border border-ink-700 bg-ink-950 px-3 py-2.5 text-[13px] leading-relaxed text-ink-100 outline-none placeholder:text-ink-500 focus:border-ink-500"
             />
-            {busy && <div className="shimmer pointer-events-none absolute inset-0 overflow-hidden rounded-lg" />}
+            {working && <div className="shimmer pointer-events-none absolute inset-0 overflow-hidden rounded-lg" />}
           </div>
           {status === 'error' && <p role="alert" className="mt-1.5 text-[11.5px] text-danger">{error}</p>}
         </div>
 
         <div>
-          <FieldLabel hint="Enter applies">Modify prompt</FieldLabel>
+          <FieldLabel hint="Enter queues">Modify prompt</FieldLabel>
           <div className="flex gap-1.5">
             <input
               value={change}
@@ -170,10 +295,10 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
               className="min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-950 px-3 py-1.5 text-[13px] text-ink-100 outline-none placeholder:text-ink-500 focus:border-ink-500 pointer-coarse:py-2.5"
             />
             <Button size="sm" disabled={!ready || !change.trim()} onClick={applyChange}>
-              <Wand2 className="size-3.5" /> Apply
+              <Wand2 className="size-3.5" /> {activeQueueCount > 0 ? 'Queue' : 'Apply'}
             </Button>
             {previous && (
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => useInterrogate.setState({ caption: previous, previous: '', status: 'done', error: '' })} title="Restore the text before the last change">
+              <Button size="sm" variant="ghost" onClick={() => useInterrogate.setState({ caption: previous, previous: '', status: 'done', error: '' })} title="Restore the text before the last change">
                 <Undo2 className="size-3.5" /> Undo
               </Button>
             )}
@@ -190,8 +315,8 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
           <Button size="sm" variant="ghost" disabled={!caption} onClick={() => copyText(caption)}>
             <Copy className="size-3.5" /> Copy
           </Button>
-          <Button size="sm" variant="ghost" disabled={!ref || status === 'running'} onClick={() => ref && interrogate(ref, true)}>
-            <RefreshCw className="size-3.5" /> Re-run
+          <Button size="sm" variant="ghost" disabled={!ref} onClick={() => ref && void interrogate(ref, true)}>
+            <RefreshCw className="size-3.5" /> {activeQueueCount > 0 ? 'Queue again' : 'Re-run'}
           </Button>
         </div>
       </div>

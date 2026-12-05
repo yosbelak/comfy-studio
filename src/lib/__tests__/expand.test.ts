@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildExpandPrompt, capWords, cleanExpansion, countWords } from '@/services/expand';
-import { captionerLabel, captionerSubLabel, expanderOptions, interrogatorOptions, isJoyCaption, isQwen38, JOYCAPTION_ID, pickCaptioner, pickExpander, QWEN38_27B_ID } from '@/services/interrogate';
+import { buildLmStudioChatPrompt, captionerLabel, captionerSubLabel, expanderOptions, interrogatorOptions, isJoyCaption, isQwen38, JOYCAPTION_ID, JOYCAPTION_MODEL, pickCaptioner, pickExpander, QWEN38_27B_ID, QWEN38_27B_MODEL } from '@/services/interrogate';
 
 describe('prompt expander', () => {
   it('cleans labels, markdown, think blocks and quotes', () => {
@@ -33,5 +33,22 @@ describe('prompt expander', () => {
     expect(captionerSubLabel(QWEN38_27B_ID)).toBe('mradermacher · LM Studio');
     expect(captionerLabel(JOYCAPTION_ID)).toBe('JoyCaption Beta One');
     expect(captionerSubLabel(JOYCAPTION_ID)).toBe('Q8_0 · NSFW · LM Studio');
+  });
+  it('builds queueable StudioLMStudioChat graphs for text and vision', () => {
+    const textGraph = buildLmStudioChatPrompt({ model: QWEN38_27B_MODEL, system: 'sys', prompt: 'Seed:\na cafe', seed: 42 });
+    expect(textGraph.load).toBeUndefined();
+    expect(textGraph.gen.class_type).toBe('StudioLMStudioChat');
+    expect(textGraph.gen.inputs.model).toBe(QWEN38_27B_MODEL);
+    expect(textGraph.out.inputs.source).toEqual(['gen', 0]);
+
+    const imgGraph = buildLmStudioChatPrompt({
+      model: JOYCAPTION_MODEL,
+      prompt: 'Describe',
+      image: { filename: 'a.png', subfolder: 'sub', type: 'output' },
+      seed: 7,
+    });
+    expect(imgGraph.load.inputs.image).toBe('sub/a.png [output]');
+    expect(imgGraph.gen.inputs.image).toEqual(['load', 0]);
+    expect(imgGraph.gen.inputs.model).toBe(JOYCAPTION_MODEL);
   });
 });

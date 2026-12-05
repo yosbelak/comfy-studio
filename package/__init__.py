@@ -135,10 +135,71 @@ async def studio_llm_chat(request):
     except Exception as e:
         return web.json_response({"error": str(e)}, status=502)
 
+class StudioLMStudioChat:
+    """Queueable ComfyUI node that runs LM Studio vision/text models (Qwen3.8 27B / JoyCaption)
+    inside ComfyUI's execution queue so VRAM handoff never collides with active renders."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {
+            "required": {
+                "prompt": ("STRING", {"multiline": True}),
+                "model": ("STRING", {"default": qwen_llm.DEFAULT_MODEL}),
+            },
+            "optional": {
+                "system": ("STRING", {"multiline": True, "default": ""}),
+                "image": ("IMAGE",),
+                "max_tokens": ("INT", {"default": 768, "min": 16, "max": 8192}),
+                "temperature": ("FLOAT", {"default": 0.7, "min": 0.0, "max": 2.0, "step": 0.05}),
+                "top_p": ("FLOAT", {"default": 0.9, "min": 0.0, "max": 1.0, "step": 0.05}),
+                "top_k": ("INT", {"default": 40, "min": 1, "max": 200}),
+                "seed": ("INT", {"default": 0, "min": 0, "max": 0xFFFFFFFF}),
+            },
+        }
+
+    RETURN_TYPES = ("STRING",)
+    RETURN_NAMES = ("text",)
+    FUNCTION = "run"
+    CATEGORY = "Comfy Studio"
+
+    def run(
+        self,
+        prompt,
+        model,
+        system="",
+        image=None,
+        max_tokens=768,
+        temperature=0.7,
+        top_p=0.9,
+        top_k=40,
+        seed=0,
+    ):
+        pil_image = None
+        if image is not None:
+            frame = image[0] if hasattr(image, "__getitem__") and getattr(image, "ndim", 0) == 4 else image
+            if hasattr(frame, "detach"):
+                frame = frame.detach().cpu().numpy()
+            import numpy as np
+            arr = np.clip(np.asarray(frame, dtype=np.float32) * 255.0, 0, 255).astype(np.uint8)
+            pil_image = Image.fromarray(arr)
+        result = qwen_llm.chat_completion(
+            prompt=str(prompt),
+            system=str(system or ""),
+            pil_image=pil_image,
+            max_tokens=int(max_tokens),
+            temperature=float(temperature),
+            top_p=float(top_p),
+            top_k=int(top_k),
+            model=str(model or qwen_llm.DEFAULT_MODEL),
+            auto_unload=True,
+        )
+        return (result["text"],)
+
+
 if os.path.isdir(DIST):
     routes.static("/studio/", DIST)
 
 WEB_DIRECTORY = "./web"
-NODE_CLASS_MAPPINGS = {}
-NODE_DISPLAY_NAME_MAPPINGS = {}
+NODE_CLASS_MAPPINGS = {"StudioLMStudioChat": StudioLMStudioChat}
+NODE_DISPLAY_NAME_MAPPINGS = {"StudioLMStudioChat": "Studio LM Studio Chat"}
 __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]

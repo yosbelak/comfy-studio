@@ -54,7 +54,9 @@ export function describeNode(id: string, n: ApiNode | undefined): string {
       case 'SaveImage':
         return 'Saving the PNG';
       case 'TextGenerate':
-        return 'Writing the caption';
+        return 'Writing the text';
+      case 'StudioLMStudioChat':
+        return /joycaption/i.test(String(i.model ?? '')) ? 'Running JoyCaption Beta One' : 'Running Qwen3.8 27B Heretic';
       case 'PreviewAny':
         return 'Returning the text';
       case 'SeedVR2Conditioning':

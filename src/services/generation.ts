@@ -4,18 +4,28 @@
  */
 import type { ApiPrompt, GenerationRequest, ImageRef, ProfileId, WsMessage } from '@/types/comfy';
 import { buildPrompt, buildUpscalePrompt, pickSeedVR2, profileBadge } from '@/lib/pipelines';
-import { useRuntime, useStudio } from '@/store/studio';
+import { useRuntime, useStudio, type JobState } from '@/store/studio';
 import { comboOptions, comfy, ComfyPromptError } from './comfyClient';
 import { exifInputs, useExif } from './exif';
 import { captionFor } from './interrogate';
 import { describeNode, stageTimings } from '@/lib/stages';
 import { newId } from '@/lib/browser';
 
+export type TextJobKind = 'interrogate' | 'modify' | 'expand';
+
+export interface TextJobCallbacks {
+  onStart?: () => void;
+  onFinish?: (status: 'done' | 'error' | 'interrupted', info: { text?: string; error?: string }) => void;
+}
+
 interface PendingMeta {
   request: GenerationRequest | null;
   prompt: ApiPrompt;
   images: ImageRef[];
-  kind: 'generate' | 'upscale';
+  text?: string;
+  kind: JobState['kind'];
+  onStart?: () => void;
+  onFinish?: TextJobCallbacks['onFinish'];
 }
 
 // Shared through globalThis: a dev hot-swap can load a second copy of this module, and both
@@ -58,6 +68,7 @@ export function initGeneration(): () => void {
     track('execution_start', (d) => {
       rt().patchJob(d.prompt_id, { status: 'running', startedAt: d.timestamp || Date.now() });
       rt().set({ activePromptId: d.prompt_id });
+      pending.get(d.prompt_id)?.onStart?.();
     }),
     track('execution_cached', (d) => rt().patchJob(d.prompt_id, { cached: d.nodes.length })),
     track('executing', (d) => {
@@ -83,8 +94,14 @@ export function initGeneration(): () => void {
     }),
     track('executed', (d) => {
       if (String(d.node).endsWith('_exif')) return; // the JPG twin of a PNG already in the results
+      const meta = pending.get(d.prompt_id);
+      if (!meta) return;
       const imgs = (d.output.images ?? []).filter((i) => i.type === 'output');
-      pending.get(d.prompt_id)?.images.push(...imgs);
+      meta.images.push(...imgs);
+      if (d.node === 'out') {
+        const txt = (d.output.text as string[] | undefined)?.[0];
+        if (txt !== undefined) meta.text = String(txt);
+      }
     }),
     track('execution_success', (d) => finish(d.prompt_id, 'done')),
     track('execution_error', (d) => finish(d.prompt_id, 'error', `${d.node_type || 'node'} ${d.node_id}: ${d.exception_message}`)),
@@ -132,9 +149,36 @@ function finish(promptId: string, status: 'done' | 'error' | 'interrupted', erro
     if (rt.previewUrl) URL.revokeObjectURL(rt.previewUrl);
     rt.set({ activePromptId: null, previewUrl: null });
   }
+  const dropLater = () =>
+    setTimeout(() => {
+      const { jobs } = useRuntime.getState();
+      const { [promptId]: _done, ...rest } = jobs;
+      useRuntime.getState().set({ jobs: rest });
+    }, 1500);
+
+  if (meta.onFinish) {
+    const deliver = async () => {
+      let text = meta.text?.trim() ?? '';
+      if (status === 'done' && !text) {
+        try {
+          text = String((await comfy.getHistory(promptId))?.outputs.out?.text ?? '').trim();
+        } catch {
+          // leave empty
+        }
+      }
+      meta.onFinish?.(status, { text, error });
+    };
+    void deliver();
+    dropLater();
+    return;
+  }
+
   if (status === 'error') rt.notify('error', error ?? 'Execution failed');
   if (status === 'interrupted') rt.notify('info', 'Run interrupted');
-  if (status !== 'done' || meta.images.length === 0) return;
+  if (status !== 'done' || meta.images.length === 0) {
+    dropLater();
+    return;
+  }
 
   const req = meta.request ?? useStudio.getState().buildRequest();
   const id = newId();
@@ -153,11 +197,7 @@ function finish(promptId: string, status: 'done' | 'error' | 'interrupted', erro
   // don't pull the canvas away from an image the user is looking at
   if (useRuntime.getState().followLive) useRuntime.getState().set({ selectedId: id });
   // drop finished jobs after a moment so the overlay can show 100 %
-  setTimeout(() => {
-    const { jobs } = useRuntime.getState();
-    const { [promptId]: _done, ...rest } = jobs;
-    useRuntime.getState().set({ jobs: rest });
-  }, 1500);
+  dropLater();
 }
 
 function nextSeed(profile: ProfileId): number {
@@ -236,6 +276,35 @@ export async function upscale(ref: ImageRef, request: GenerationRequest | null) 
     if (!models) throw new Error('Upscale needs a ComfyUI with the core SeedVR2 nodes, plus a SeedVR2 model in diffusion_models and its VAE in vae.');
     await enqueue(buildUpscalePrompt(ref, models, 2160, request?.filenamePrefix || 'studio'), request, 'upscale');
     useRuntime.getState().notify('info', 'Queued SeedVR2 upscale (short side 2160)');
+  } catch (e) {
+    useRuntime.getState().notify('error', (e as Error).message);
+  }
+}
+
+/** Queue a text-output graph (Interrogate, Modify, or Expand) in ComfyUI's real execution queue. */
+export async function enqueueTextJob(graph: ApiPrompt, kind: TextJobKind, callbacks: TextJobCallbacks = {}): Promise<string> {
+  const res = await comfy.queuePrompt(graph);
+  pending.set(res.prompt_id, { request: null, prompt: graph, images: [], kind, onStart: callbacks.onStart, onFinish: callbacks.onFinish });
+  useRuntime.setState((s) => ({
+    jobs: { ...s.jobs, [res.prompt_id]: { promptId: res.prompt_id, status: 'queued', queuedAt: Date.now(), value: 0, max: 0, kind } },
+  }));
+  const missed = early.get(res.prompt_id);
+  early.delete(res.prompt_id);
+  missed?.forEach((replay) => replay());
+  return res.prompt_id;
+}
+
+/** Cancel a single queued or running ComfyUI job by promptId. */
+export async function cancelJob(promptId: string): Promise<void> {
+  const job = useRuntime.getState().jobs[promptId];
+  if (!job) return;
+  try {
+    if (job.status === 'queued') {
+      await comfy.deleteFromQueue([promptId]);
+      finish(promptId, 'interrupted');
+    } else if (job.status === 'running') {
+      await comfy.interrupt(promptId);
+    }
   } catch (e) {
     useRuntime.getState().notify('error', (e as Error).message);
   }

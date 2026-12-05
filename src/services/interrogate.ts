@@ -4,9 +4,11 @@
  */
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { ApiPrompt, ImageRef } from '@/types/comfy';
+import type { ApiPrompt, ImageRef, InputValue } from '@/types/comfy';
+import { newId } from '@/lib/browser';
 import { useRuntime } from '@/store/studio';
 import { comboOptions, comfy } from './comfyClient';
+import { cancelJob, enqueueTextJob, type TextJobKind } from './generation';
 
 export interface Captioner {
   clip_name: string;
@@ -100,6 +102,32 @@ export function buildInterrogatePrompt(ref: ImageRef, captioner: Captioner): Api
   };
 }
 
+/** Build a queueable ComfyUI graph using StudioLMStudioChat (+ optional LoadImage) -> PreviewAny. */
+export function buildLmStudioChatPrompt(req: Qwen38ChatRequest & { seed?: number }): ApiPrompt {
+  const inputs: Record<string, InputValue> = {
+    prompt: req.prompt,
+    model: req.model || QWEN38_27B_MODEL,
+    system: req.system ?? '',
+    max_tokens: req.max_tokens ?? 768,
+    temperature: req.temperature ?? 0.7,
+    top_p: req.top_p ?? 0.9,
+    top_k: req.top_k ?? 40,
+    seed: req.seed ?? Math.floor(Math.random() * 2 ** 32),
+  };
+  const graph: ApiPrompt = {};
+  if (req.image) {
+    const r = req.image;
+    const image = r.type === 'input' ? (r.subfolder ? `${r.subfolder}/${r.filename}` : r.filename) : `${r.subfolder ? `${r.subfolder}/` : ''}${r.filename} [${r.type}]`;
+    graph.load = { class_type: 'LoadImage', inputs: { image } };
+    inputs.image = ['load', 0];
+  }
+  graph.gen = { class_type: 'StudioLMStudioChat', inputs };
+  graph.out = { class_type: 'PreviewAny', inputs: { source: ['gen', 0] } };
+  return graph;
+}
+
+export const hasLmStudioNode = () => !!useRuntime.getState().objectInfo?.StudioLMStudioChat;
+
 /** Text-only rewrite: apply `change` to `prompt` with the same captioner LLM. */
 const modifyInstruction = (prompt: string, change: string) =>
   `Rewrite this image-generation prompt so that it reflects the requested change. Change only what the request asks for (and anything that would now contradict it); keep every other detail, the order and the style. Output ONLY the rewritten prompt as one paragraph, with no preamble or explanation.\n\nPrompt:\n${prompt}\n\nRequested change:\n${change}`;
@@ -117,10 +145,26 @@ export function buildModifyPrompt(prompt: string, change: string, captioner: Cap
 
 const refKey = (r: ImageRef) => `${r.type}/${r.subfolder}/${r.filename}`;
 
+export type TextWorkStatus = 'queued' | 'running' | 'done' | 'error' | 'interrupted';
+
+export interface InterrogateJob {
+  id: string;
+  promptId?: string;
+  task: 'caption' | 'modify';
+  ref?: ImageRef;
+  label: string;
+  model: string;
+  status: TextWorkStatus;
+  text?: string;
+  error?: string;
+  queuedAt: number;
+  startedAt?: number;
+}
+
 interface InterrogateState {
   ref: ImageRef | null;
-  status: 'idle' | 'running' | 'done' | 'error';
-  /** what the running job is doing, for the label */
+  status: 'idle' | TextWorkStatus;
+  /** what the active job is doing, for the label */
   task: 'caption' | 'modify';
   caption: string;
   /** caption before the last modify, for Undo */
@@ -129,10 +173,14 @@ interface InterrogateState {
   startedAt: number;
   /** captions by captioner + image, so re-picking an image is instant */
   cache: Record<string, string>;
-  /** chosen captioner file or QWEN38_27B_ID; '' = default */
+  /** chosen captioner file or LM Studio model id; '' = default */
   captioner: string;
   /** whether /studio/llm/status reports LM Studio / lms available */
   qwen38Available: boolean;
+  /** queued, running, and recent interrogate / modify jobs */
+  queue: InterrogateJob[];
+  /** currently inspected job id (if any) */
+  activeJobId: string | null;
   setCaption: (caption: string) => void;
 }
 
@@ -149,6 +197,8 @@ export const useInterrogate = create<InterrogateState>()(
       cache: {},
       captioner: '',
       qwen38Available: true,
+      queue: [],
+      activeJobId: null,
       setCaption: (caption) => set({ caption }),
     }),
     // version 2: reset the stored pick once (old 4B/8B/Bionic picks are dropped)
@@ -246,75 +296,286 @@ export async function runText(build: (c: Captioner) => ApiPrompt, captioner: Cap
   }
 }
 
-function captionText(ref: ImageRef): Promise<string> {
-  const c = currentCaptioner();
-  if (isLmStudioModel(c.clip_name)) {
-    const model = lmStudioModelName(c.clip_name);
-    const system = isJoyCaption(c.clip_name) ? 'You are a helpful image captioner.' : '';
-    return runQwen38Chat({ model, system, prompt: INSTRUCTION, image: ref, max_tokens: 512, temperature: 0.2, top_p: 0.85, top_k: 20 });
+let lmHttpChain: Promise<void> = Promise.resolve();
+
+/**
+ * Queue a text-output ComfyUI graph (or serialized /studio/llm/chat fallback if the
+ * StudioLMStudioChat node isn't loaded in ComfyUI yet). Returns the promptId if queued in ComfyUI.
+ */
+export async function queueTextWork(opts: {
+  graph?: ApiPrompt;
+  httpFallback?: Qwen38ChatRequest;
+  kind: TextJobKind;
+  onPromptId?: (promptId: string) => void;
+  onStart?: () => void;
+  onFinish: (status: 'done' | 'error' | 'interrupted', info: { text?: string; error?: string }) => void;
+}): Promise<void> {
+  if (opts.graph) {
+    const promptId = await enqueueTextJob(opts.graph, opts.kind, {
+      onStart: opts.onStart,
+      onFinish: opts.onFinish,
+    });
+    opts.onPromptId?.(promptId);
+    return;
   }
-  return runText((cap) => buildInterrogatePrompt(ref, cap), c);
+  if (!opts.httpFallback) {
+    opts.onFinish('error', { error: 'No execution backend available.' });
+    return;
+  }
+  const req = opts.httpFallback;
+  lmHttpChain = lmHttpChain.then(async () => {
+    opts.onStart?.();
+    try {
+      const text = await runQwen38Chat(req);
+      opts.onFinish('done', { text });
+    } catch (e) {
+      opts.onFinish('error', { error: e instanceof Error ? e.message : String(e) });
+    }
+  });
 }
 
-function rewriteText(prompt: string, change: string): Promise<string> {
-  const c = currentCaptioner();
+/** Run a text job to completion (used by img2img auto-caption). */
+export function runQueuedText(opts: { graph?: ApiPrompt; httpFallback?: Qwen38ChatRequest; kind: TextJobKind }): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    void queueTextWork({
+      ...opts,
+      onFinish: (status, info) => {
+        if (status === 'done') resolve((info.text ?? '').trim());
+        else reject(new Error(info.error || (status === 'interrupted' ? 'Interrupted' : 'Failed')));
+      },
+    }).catch(reject);
+  });
+}
+
+function buildCaptionWork(ref: ImageRef, c: Captioner): { graph?: ApiPrompt; httpFallback?: Qwen38ChatRequest } {
   if (isLmStudioModel(c.clip_name)) {
-    const model = lmStudioModelName(c.clip_name);
-    return runQwen38Chat({ model, prompt: modifyInstruction(prompt, change), max_tokens: 768, temperature: 0.2, top_p: 0.85, top_k: 20 });
+    const req: Qwen38ChatRequest = {
+      model: lmStudioModelName(c.clip_name),
+      system: isJoyCaption(c.clip_name) ? 'You are a helpful image captioner.' : '',
+      prompt: INSTRUCTION,
+      image: ref,
+      max_tokens: 512,
+      temperature: 0.2,
+      top_p: 0.85,
+      top_k: 20,
+    };
+    return hasLmStudioNode() ? { graph: buildLmStudioChatPrompt(req) } : { httpFallback: req };
   }
-  return runText((cap) => buildModifyPrompt(prompt, change, cap), c);
+  return { graph: buildInterrogatePrompt(ref, c) };
+}
+
+function buildModifyWork(prompt: string, change: string, c: Captioner): { graph?: ApiPrompt; httpFallback?: Qwen38ChatRequest } {
+  if (isLmStudioModel(c.clip_name)) {
+    const req: Qwen38ChatRequest = {
+      model: lmStudioModelName(c.clip_name),
+      prompt: modifyInstruction(prompt, change),
+      max_tokens: 768,
+      temperature: 0.2,
+      top_p: 0.85,
+      top_k: 20,
+    };
+    return hasLmStudioNode() ? { graph: buildLmStudioChatPrompt(req) } : { httpFallback: req };
+  }
+  return { graph: buildModifyPrompt(prompt, change, c) };
 }
 
 /** Caption with the Interrogate tab's model, cached per model + image (the same cache that tab uses). */
 export async function captionFor(ref: ImageRef): Promise<string> {
-  const key = `${useInterrogate.getState().captioner}|${refKey(ref)}`;
+  const c = currentCaptioner();
+  const key = `${c.clip_name}|${refKey(ref)}`;
   const hit = useInterrogate.getState().cache[key];
   if (hit) return hit;
-  const caption = await captionText(ref);
+  const caption = await runQueuedText({ ...buildCaptionWork(ref, c), kind: 'interrogate' });
   if (!caption) throw new Error('The captioning model returned no text.');
   useInterrogate.setState((s) => ({ cache: { ...s.cache, [key]: caption } }));
   return caption;
 }
 
-/** Caption `ref` (cached per image). Later picks win: a stale run never overwrites a newer one. */
+const MAX_QUEUE_HISTORY = 24;
+
+function patchInterrogateJob(id: string, patch: Partial<InterrogateJob>) {
+  useInterrogate.setState((s) => ({
+    queue: s.queue.map((j) => (j.id === id ? { ...j, ...patch } : j)),
+  }));
+}
+
+/** Queue an image interrogation job. Can be called repeatedly while other jobs or renders are running. */
 export async function interrogate(ref: ImageRef, force = false): Promise<void> {
-  const key = `${useInterrogate.getState().captioner}|${refKey(ref)}`;
-  const isMine = () => { const s = useInterrogate.getState(); return !!s.ref && `${s.captioner}|${refKey(s.ref)}` === key; };
-  const cached = useInterrogate.getState().cache[key];
-  if (cached && !force) {
-    useInterrogate.setState({ ref, status: 'done', caption: cached, previous: '', error: '' });
+  let c: Captioner;
+  try {
+    c = currentCaptioner();
+  } catch (e) {
+    useInterrogate.setState({ ref, status: 'error', error: (e as Error).message });
     return;
   }
-  useInterrogate.setState({ ref, status: 'running', task: 'caption', caption: '', previous: '', error: '', startedAt: Date.now() });
+  const key = `${c.clip_name}|${refKey(ref)}`;
+  const cached = useInterrogate.getState().cache[key];
+  if (cached && !force) {
+    useInterrogate.setState({ ref, status: 'done', caption: cached, previous: '', error: '', activeJobId: null });
+    return;
+  }
+  const id = newId(8);
+  const now = Date.now();
+  const job: InterrogateJob = {
+    id,
+    task: 'caption',
+    ref,
+    label: ref.filename,
+    model: c.clip_name,
+    status: 'queued',
+    queuedAt: now,
+  };
+  useInterrogate.setState((s) => ({
+    ref,
+    status: 'queued',
+    task: 'caption',
+    error: '',
+    startedAt: now,
+    activeJobId: id,
+    queue: [job, ...s.queue].slice(0, MAX_QUEUE_HISTORY),
+  }));
+
   try {
-    const caption = await captionText(ref);
-    const mine = isMine();
-    useInterrogate.setState((s) => ({ cache: { ...s.cache, [key]: caption }, ...(mine ? { status: 'done', caption } : {}) }));
+    await queueTextWork({
+      ...buildCaptionWork(ref, c),
+      kind: 'interrogate',
+      onPromptId: (promptId) => patchInterrogateJob(id, { promptId }),
+      onStart: () => {
+        const startedAt = Date.now();
+        patchInterrogateJob(id, { status: 'running', startedAt });
+        if (useInterrogate.getState().activeJobId === id) {
+          useInterrogate.setState({ status: 'running', task: 'caption', startedAt, error: '' });
+        }
+      },
+      onFinish: (status, info) => {
+        const text = (info.text ?? '').trim();
+        const err = info.error || (status === 'done' && !text ? 'The model returned no text.' : status === 'interrupted' ? 'Interrupted' : '');
+        const finalStatus: TextWorkStatus = status === 'done' && !text ? 'error' : status;
+        patchInterrogateJob(id, { status: finalStatus, text: text || undefined, error: err || undefined });
+        useInterrogate.setState((s) => {
+          const nextCache = finalStatus === 'done' && text ? { ...s.cache, [key]: text } : s.cache;
+          const isCurrent = s.activeJobId === id || (!s.activeJobId && s.ref && refKey(s.ref) === refKey(ref));
+          if (!isCurrent) return { cache: nextCache };
+          return {
+            cache: nextCache,
+            ref,
+            status: finalStatus,
+            ...(finalStatus === 'done' ? { caption: text, previous: '', error: '' } : { error: err }),
+          };
+        });
+      },
+    });
   } catch (e) {
-    if (isMine()) useInterrogate.setState({ status: 'error', error: (e as Error).message });
+    const msg = e instanceof Error ? e.message : String(e);
+    patchInterrogateJob(id, { status: 'error', error: msg });
+    if (useInterrogate.getState().activeJobId === id) {
+      useInterrogate.setState({ status: 'error', error: msg });
+    }
   }
 }
 
-/** Rewrite the caption box with `change` applied ("she wears black shoes"); Undo restores the old text. */
+/** Queue a prompt modification job ("she wears black shoes"); Undo restores the old text. */
 export async function modifyCaption(change: string): Promise<void> {
-  const { caption } = useInterrogate.getState();
+  const { caption, ref } = useInterrogate.getState();
   if (!caption.trim() || !change.trim()) return;
-  const startedAt = Date.now();
-  useInterrogate.setState({ status: 'running', task: 'modify', error: '', startedAt });
+  let c: Captioner;
   try {
-    const text = await rewriteText(caption, change);
-    // a newer caption or modify started meanwhile: drop this result
-    if (useInterrogate.getState().startedAt !== startedAt) return;
-    if (!text) throw new Error('The model returned no text.');
-    useInterrogate.setState({ status: 'done', caption: text, previous: caption });
+    c = currentCaptioner();
   } catch (e) {
-    if (useInterrogate.getState().startedAt === startedAt) useInterrogate.setState({ status: 'error', error: (e as Error).message });
+    useInterrogate.setState({ status: 'error', error: (e as Error).message });
+    return;
+  }
+  const id = newId(8);
+  const now = Date.now();
+  const baseCaption = caption;
+  const job: InterrogateJob = {
+    id,
+    task: 'modify',
+    ref: ref ?? undefined,
+    label: `Modify: ${change.trim()}`,
+    model: c.clip_name,
+    status: 'queued',
+    queuedAt: now,
+  };
+  useInterrogate.setState((s) => ({
+    status: 'queued',
+    task: 'modify',
+    error: '',
+    startedAt: now,
+    activeJobId: id,
+    queue: [job, ...s.queue].slice(0, MAX_QUEUE_HISTORY),
+  }));
+
+  try {
+    await queueTextWork({
+      ...buildModifyWork(baseCaption, change.trim(), c),
+      kind: 'modify',
+      onPromptId: (promptId) => patchInterrogateJob(id, { promptId }),
+      onStart: () => {
+        const startedAt = Date.now();
+        patchInterrogateJob(id, { status: 'running', startedAt });
+        if (useInterrogate.getState().activeJobId === id) {
+          useInterrogate.setState({ status: 'running', task: 'modify', startedAt, error: '' });
+        }
+      },
+      onFinish: (status, info) => {
+        const text = (info.text ?? '').trim();
+        const err = info.error || (status === 'done' && !text ? 'The model returned no text.' : status === 'interrupted' ? 'Interrupted' : '');
+        const finalStatus: TextWorkStatus = status === 'done' && !text ? 'error' : status;
+        patchInterrogateJob(id, { status: finalStatus, text: text || undefined, error: err || undefined });
+        if (useInterrogate.getState().activeJobId === id) {
+          useInterrogate.setState(
+            finalStatus === 'done'
+              ? { status: 'done', caption: text, previous: baseCaption, error: '' }
+              : { status: finalStatus, error: err },
+          );
+        }
+      },
+    });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    patchInterrogateJob(id, { status: 'error', error: msg });
+    if (useInterrogate.getState().activeJobId === id) {
+      useInterrogate.setState({ status: 'error', error: msg });
+    }
   }
 }
 
-/** Upload a local file/clipboard image to input/studio_interrogate, then caption it. */
+export async function cancelInterrogateJob(id: string): Promise<void> {
+  const job = useInterrogate.getState().queue.find((j) => j.id === id);
+  if (!job) return;
+  if ((job.status === 'queued' || job.status === 'running') && job.promptId) {
+    await cancelJob(job.promptId);
+  } else {
+    useInterrogate.setState((s) => ({
+      queue: s.queue.filter((j) => j.id !== id),
+      ...(s.activeJobId === id ? { activeJobId: null } : {}),
+    }));
+  }
+}
+
+export function selectInterrogateJob(id: string): void {
+  const job = useInterrogate.getState().queue.find((j) => j.id === id);
+  if (!job) return;
+  useInterrogate.setState({
+    activeJobId: id,
+    task: job.task,
+    status: job.status,
+    startedAt: job.startedAt ?? job.queuedAt,
+    error: job.error ?? '',
+    ...(job.ref ? { ref: job.ref } : {}),
+    ...(job.text !== undefined ? { caption: job.text } : {}),
+  });
+}
+
+export function clearInterrogateQueue(): void {
+  useInterrogate.setState((s) => ({
+    queue: s.queue.filter((j) => j.status === 'queued' || j.status === 'running'),
+  }));
+}
+
+/** Upload a local file/clipboard image to input/studio_interrogate, then queue interrogation. */
 export async function interrogateFile(file: Blob): Promise<void> {
-  useInterrogate.setState({ status: 'running', task: 'caption', caption: '', previous: '', error: '', startedAt: Date.now() });
   try {
     const up = await comfy.uploadImage(file, { subfolder: 'studio_interrogate' });
     await interrogate({ filename: up.name, subfolder: up.subfolder, type: 'input' });

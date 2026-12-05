@@ -274,13 +274,20 @@ function StatusOverlay({ job, inset }: { job: JobState; inset: Inset }) {
   const elapsed = job.startedAt ? now - job.startedAt : now - job.queuedAt;
   const eta = job.stepMs && job.max ? job.stepMs * (job.max - job.value) : undefined;
   const label = queued ? 'Waiting in queue' : (job.nodeTitle && !job.nodeTitle.startsWith('studio:') ? job.nodeTitle : job.nodeClass) ?? 'Starting';
+  const kindPrefix: Record<JobState['kind'], string> = {
+    generate: '',
+    upscale: 'Upscale · ',
+    interrogate: 'Interrogate · ',
+    modify: 'Modify · ',
+    expand: 'Expand · ',
+  };
   return (
     <div className="pointer-events-none absolute flex justify-center p-3" style={{ top: inset.t, left: inset.l, right: inset.r }}>
       <div className="glass pointer-events-auto w-[min(520px,100%)] rounded-2xl p-3" role="status" aria-live="polite">
         <div className="flex items-center justify-between gap-3 text-[12px]">
           <span className="flex min-w-0 items-center gap-2">
             <span className={cn('size-2 shrink-0 rounded-full', queued ? 'bg-ink-400' : 'animate-pulse bg-accent')} />
-            <span className="truncate font-medium text-ink-100">{job.kind === 'upscale' ? `Upscale · ${label}` : label}</span>
+            <span className="truncate font-medium text-ink-100">{`${kindPrefix[job.kind]}${label}`}</span>
             {job.node && <span className="font-mono text-[11px] text-ink-500">#{job.node}</span>}
             {!queued && !followLive && (
               <button

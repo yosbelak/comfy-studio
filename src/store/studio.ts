@@ -288,7 +288,7 @@ export interface JobState {
   stepMs?: number;
   lastStepAt?: number;
   error?: string;
-  kind: 'generate' | 'upscale';
+  kind: 'generate' | 'upscale' | 'interrogate' | 'modify' | 'expand';
   /** every step ComfyUI ran so far, for the detailed progress panel */
   stages?: Stage[];
   /** steps ComfyUI reused from the previous run (models already loaded, same prompt...) */

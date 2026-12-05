@@ -109,21 +109,26 @@ def _free_comfy_vram() -> None:
         pass
 
 
+def _encode_pil_image(original, max_side: int = 1280) -> str:
+    frame = ImageOps.exif_transpose(original) if ImageOps is not None else original
+    frame = frame.copy()
+    frame.thumbnail((max_side, max_side))
+    if "A" in frame.getbands() or "transparency" in frame.info:
+        rgba = frame.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, "white")
+        bg.paste(rgba, mask=rgba.getchannel("A"))
+        frame = bg
+    else:
+        frame = frame.convert("RGB")
+    buf = io.BytesIO()
+    frame.save(buf, format="JPEG", quality=90)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 def _encode_image_path(path: Path, max_side: int = 1280) -> str:
     if Image is not None:
         with Image.open(path) as original:
-            frame = ImageOps.exif_transpose(original) if ImageOps is not None else original
-            frame.thumbnail((max_side, max_side))
-            if "A" in frame.getbands() or "transparency" in frame.info:
-                rgba = frame.convert("RGBA")
-                bg = Image.new("RGB", rgba.size, "white")
-                bg.paste(rgba, mask=rgba.getchannel("A"))
-                frame = bg
-            else:
-                frame = frame.convert("RGB")
-            buf = io.BytesIO()
-            frame.save(buf, format="JPEG", quality=90)
-            return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+            return _encode_pil_image(original, max_side=max_side)
     mime = mimetypes.guess_type(str(path))[0] or "image/png"
     return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
 
@@ -158,6 +163,7 @@ def chat_completion(
     prompt: str,
     system: str = "",
     image_path: Path | None = None,
+    pil_image=None,
     max_tokens: int = 1024,
     temperature: float = 0.7,
     top_p: float = 0.9,
@@ -166,13 +172,18 @@ def chat_completion(
     model: str = DEFAULT_MODEL,
     auto_unload: bool = True,
 ) -> dict:
-    """Run a chat completion (text-only or with one image) on Qwen 3.8-27B via LM Studio."""
+    """Run a chat completion (text-only or with one image) on Qwen 3.8-27B / JoyCaption via LM Studio."""
     started = time.perf_counter()
     endpoint = (endpoint or DEFAULT_ENDPOINT).strip().rstrip("/")
     model = (model or DEFAULT_MODEL).strip()
 
     user_content: str | list[dict]
-    if image_path is not None:
+    if pil_image is not None:
+        user_content = [
+            {"type": "image_url", "image_url": {"url": _encode_pil_image(pil_image, 1280)}},
+            {"type": "text", "text": prompt},
+        ]
+    elif image_path is not None:
         user_content = [
             {"type": "image_url", "image_url": {"url": _encode_image_path(image_path, 1280)}},
             {"type": "text", "text": prompt},
