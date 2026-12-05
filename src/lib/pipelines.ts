@@ -144,44 +144,6 @@ export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
   const refine = refineOf(r);
   g = spliceLoraChain(g, effectiveLoras(r), a.modelSource, a.clipSource).graph;
 
-  // 4b. Optional SelfLiftAvatarImageSampler (2-stage low-res -> high-res lift; requires standard Euler)
-  if (s.selfLift && s.steps >= 2) {
-    const samp = g[a.sampler];
-    const modelIn = samp.inputs.model;
-    const posIn = samp.inputs.positive;
-    const negIn = samp.inputs.negative;
-    const latIn = samp.inputs.latent_image;
-    const denoise = typeof samp.inputs.denoise === 'number' ? samp.inputs.denoise : 1;
-    const transitionStep = Math.max(1, Math.min(s.steps - 1, Math.round(s.steps * 0.65)));
-    g.sl_sampler = { class_type: 'KSamplerSelect', inputs: { sampler_name: 'euler' }, _meta: { title: 'SelfLift Euler' } };
-    g.sl_sigmas = {
-      class_type: 'BasicScheduler',
-      inputs: { model: modelIn, scheduler: s.scheduler, steps: s.steps, denoise },
-      _meta: { title: 'SelfLift sigmas' },
-    };
-    g[a.sampler] = {
-      class_type: 'SelfLiftAvatarImageSampler',
-      inputs: {
-        low_res_model: modelIn,
-        positive: posIn,
-        negative: negIn,
-        vae: ['vae', 0],
-        latent_image: latIn,
-        sampler: ['sl_sampler', 0],
-        sigmas: ['sl_sigmas', 0],
-        seed,
-        cfg: s.cfg,
-        transition_step: transitionStep,
-        lowres_scale: Math.max(0.25, Math.min(1.0, s.selfLiftScale ?? 0.5)),
-        rho: Math.max(0.0, Math.min(1.0, s.selfLiftRho ?? 0.3)),
-        w_min: 0.5,
-        w_max: 1.0,
-        latent_upsample: 'nearest',
-      },
-      _meta: { title: 'studio:sampler (SelfLift)' },
-    };
-  }
-
   // 5. Krea 2 refine (as in the "H3 Image + Krea2 - ... Auto Prompting" workflows): the decoded
   // first-stage image, optionally scaled, is encoded with the Krea 2 VAE and run through the full Krea 2
   // graph (LoRAs, attention) at `refineDenoise`
@@ -195,7 +157,7 @@ export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
         img2img: undefined,
         loras: r.refineLoras ?? [],
         krea2: { ...r.krea2, variant: 'turbo' },
-        sampling: { ...s, width, height, steps: refine.refineSteps, cfg: 1, sampler: 'euler', scheduler: 'simple', shift: 0, kitchenAttention: true, selfLift: false },
+        sampling: { ...s, width, height, steps: refine.refineSteps, cfg: 1, sampler: 'euler', scheduler: 'simple', shift: 0, kitchenAttention: true },
       },
       seed,
     ).prompt;

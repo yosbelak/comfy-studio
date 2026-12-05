@@ -272,12 +272,6 @@ export interface SamplingParams {
   batch: number;
   /** comfy-kitchen int8 attention via ModelAttentionBackend (free -20% on the 3090). */
   kitchenAttention: boolean;
-  /** selflift-Avatar: 2-stage low-res -> high-res SelfLiftAvatarImageSampler (requires euler). */
-  selfLift?: boolean;
-  /** Low-res prefix spatial scale (0.25..0.75, default 0.5). */
-  selfLiftScale?: number;
-  /** Pixel-VAE anchor correction fraction rho (0..1, default 0.3). */
-  selfLiftRho?: number;
 }
 
 export interface GenerationRequest {

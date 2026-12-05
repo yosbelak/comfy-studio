@@ -257,31 +257,6 @@ export function SamplingPanel() {
           </div>
         </div>
         <Toggle checked={s.kitchenAttention} onChange={(kitchenAttention) => update({ kitchenAttention })} label="Comfy-kitchen INT8 attention (no speed gain measured on ComfyUI 0.46)" />
-        <Toggle checked={Boolean(s.selfLift)} onChange={(selfLift) => update({ selfLift })} label="SelfLift Image (2-stage low→high res, uses Euler)" />
-        {s.selfLift && (
-          <div className="space-y-2.5 rounded-lg border border-ink-800 bg-ink-950/60 p-2.5">
-            <SliderField
-              label="Low-res scale"
-              hint="early steps scale"
-              value={s.selfLiftScale ?? 0.5}
-              onChange={(selfLiftScale) => update({ selfLiftScale })}
-              min={0.25}
-              max={0.75}
-              step={0.05}
-              format={(v) => `${Math.round(v * 100)}%`}
-            />
-            <SliderField
-              label="Pixel anchor (rho)"
-              hint="0.3 default · higher = stronger VAE correction"
-              value={s.selfLiftRho ?? 0.3}
-              onChange={(selfLiftRho) => update({ selfLiftRho })}
-              min={0.05}
-              max={1}
-              step={0.05}
-              format={(v) => v.toFixed(2)}
-            />
-          </div>
-        )}
       </div>
     </Section>
   );
