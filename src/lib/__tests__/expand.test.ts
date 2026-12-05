@@ -19,14 +19,14 @@ describe('prompt expander', () => {
     expect(p.clip.inputs.clip_name).toBe('qwen3.5_9b.safetensors');
     expect(String(p.gen.inputs.prompt)).toMatch(/Seed:\na cafe$/);
   });
-  it('offers Qwen3.8 27B, Qwen4 and JoyCaption Beta One in Interrogate, and Qwen3.8 27B and Qwen4 in Expand', () => {
+  it('offers Qwen3.8 27B, Qwen4 and JoyCaption Beta One in both Interrogate and Expand', () => {
     const local = ['qwen3.5_9b_uncensored_int8_convrot.safetensors'];
     expect(interrogatorOptions(local).map((o) => o.clip_name)).toEqual([local[0], QWEN38_27B_ID, QWEN4_ID, JOYCAPTION_ID]);
-    expect(expanderOptions(local).map((o) => o.clip_name)).toEqual([local[0], QWEN38_27B_ID, QWEN4_ID]);
+    expect(expanderOptions(local).map((o) => o.clip_name)).toEqual([local[0], QWEN38_27B_ID, QWEN4_ID, JOYCAPTION_ID]);
     expect(pickCaptioner(local, QWEN38_27B_ID)?.clip_name).toBe(QWEN38_27B_ID);
     expect(pickCaptioner(local, JOYCAPTION_ID)?.clip_name).toBe(JOYCAPTION_ID);
     expect(pickExpander(local, QWEN4_ID)?.clip_name).toBe(QWEN4_ID);
-    expect(pickExpander(local, JOYCAPTION_ID)?.clip_name).toBe(local[0]);
+    expect(pickExpander(local, JOYCAPTION_ID)?.clip_name).toBe(JOYCAPTION_ID);
     expect(pickCaptioner([], '')?.clip_name).toBe(QWEN38_27B_ID);
     expect(isQwen38(QWEN38_27B_ID)).toBe(true);
     expect(isJoyCaption(JOYCAPTION_ID)).toBe(true);

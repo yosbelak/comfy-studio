@@ -55,10 +55,10 @@ export const interrogatorOptions = (clipFiles: string[], includeLmStudio = true)
   return includeLmStudio ? [...local, QWEN38_27B_CAPTIONER, QWEN4_CAPTIONER, JOYCAPTION_CAPTIONER] : local;
 };
 
-/** Expand offers installed Qwen3.5 9B plus Qwen3.8 27B and Qwen4 35B-A3B (text-only prompt expansion). */
+/** Expand offers the same models as Interrogate (text-only prompt expansion). */
 export const expanderOptions = (clipFiles: string[], includeLmStudio = true): Captioner[] => {
   const local = captionerOptions(clipFiles).filter((c) => /qwen3.?5.*9b/i.test(c.clip_name));
-  return includeLmStudio ? [...local, QWEN38_27B_CAPTIONER, QWEN4_CAPTIONER] : local;
+  return includeLmStudio ? [...local, QWEN38_27B_CAPTIONER, QWEN4_CAPTIONER, JOYCAPTION_CAPTIONER] : local;
 };
 
 /** `preferred` if available, else the uncensored Qwen3.5 9B, else the first available option. */
@@ -68,7 +68,7 @@ export function pickCaptioner(clipFiles: string[], preferred = '', includeLmStud
   return by((n) => n === preferred) ?? by((n) => /uncensored/i.test(n)) ?? usable[0] ?? null;
 }
 
-/** Pick the active model for Expand (falls back from JoyCaption to Qwen3.5 9B / Qwen3.8 27B). */
+/** Pick the active model for Expand. */
 export function pickExpander(clipFiles: string[], preferred = '', includeLmStudio = true): Captioner | null {
   const usable = expanderOptions(clipFiles, includeLmStudio);
   const by = (f: (n: string) => boolean) => usable.find((c) => f(c.clip_name));
