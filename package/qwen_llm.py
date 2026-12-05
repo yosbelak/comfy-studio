@@ -229,8 +229,10 @@ def chat_completion(
         matched_model = next((m for m in loaded if model.lower() in m.lower() or load_key.lower() in m.lower()), None)
         if not matched_model and lms and _is_loopback(endpoint):
             ctx = "8192" if "joycaption" in load_key.lower() else "16384"
+            # Qwen4 35B-A3B is ~31 GB: let LM Studio pick a partial offload instead of failing on "max"
+            gpu = [] if "qwen4" in load_key.lower() else ["--gpu", "max"]
             res = subprocess.run(
-                [lms, "load", load_key, "--gpu", "max", "--context-length", ctx, "--yes"],
+                [lms, "load", load_key, *gpu, "--context-length", ctx, "--yes"],
                 capture_output=True,
                 text=True,
                 timeout=180,
@@ -249,7 +251,10 @@ def chat_completion(
             "top_k": int(top_k),
             "max_tokens": int(max_tokens),
         }
-        if "qwen" in target_model.lower():
+        if "qwen4" in target_model.lower():
+            # LM Studio ignores enable_thinking for Qwen4; its template reads reasoning_effort instead
+            payload["reasoning_effort"] = "none"
+        elif "qwen" in target_model.lower():
             payload["chat_template_kwargs"] = {"enable_thinking": False}
 
         try:
@@ -271,7 +276,7 @@ def chat_completion(
     raw_content = (msg.get("content") or "").strip()
     cleaned = _strip_thinking(raw_content)
     if not cleaned:
-        raise RuntimeError("Qwen 3.8-27B returned no text.")
+        raise RuntimeError(f"{target_model} returned no text.")
 
     return {
         "text": cleaned,

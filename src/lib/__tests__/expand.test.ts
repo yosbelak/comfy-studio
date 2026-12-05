@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildExpandPrompt, capWords, cleanExpansion, countWords } from '@/services/expand';
-import { buildLmStudioChatPrompt, captionerLabel, captionerSubLabel, expanderOptions, interrogatorOptions, isJoyCaption, isQwen38, JOYCAPTION_ID, JOYCAPTION_MODEL, pickCaptioner, pickExpander, QWEN38_27B_ID, QWEN38_27B_MODEL } from '@/services/interrogate';
+import { buildLmStudioChatPrompt, captionerLabel, captionerSubLabel, expanderOptions, interrogatorOptions, isJoyCaption, isQwen38, JOYCAPTION_ID, JOYCAPTION_MODEL, pickCaptioner, pickExpander, QWEN38_27B_ID, QWEN38_27B_MODEL, QWEN4_ID } from '@/services/interrogate';
 
 describe('prompt expander', () => {
   it('cleans labels, markdown, think blocks and quotes', () => {
@@ -19,12 +19,13 @@ describe('prompt expander', () => {
     expect(p.clip.inputs.clip_name).toBe('qwen3.5_9b.safetensors');
     expect(String(p.gen.inputs.prompt)).toMatch(/Seed:\na cafe$/);
   });
-  it('offers Qwen3.8 27B and JoyCaption Beta One in Interrogate, and Qwen3.8 27B in Expand', () => {
+  it('offers Qwen3.8 27B, Qwen4 and JoyCaption Beta One in Interrogate, and Qwen3.8 27B and Qwen4 in Expand', () => {
     const local = ['qwen3.5_9b_uncensored_int8_convrot.safetensors'];
-    expect(interrogatorOptions(local).map((o) => o.clip_name)).toEqual([local[0], QWEN38_27B_ID, JOYCAPTION_ID]);
-    expect(expanderOptions(local).map((o) => o.clip_name)).toEqual([local[0], QWEN38_27B_ID]);
+    expect(interrogatorOptions(local).map((o) => o.clip_name)).toEqual([local[0], QWEN38_27B_ID, QWEN4_ID, JOYCAPTION_ID]);
+    expect(expanderOptions(local).map((o) => o.clip_name)).toEqual([local[0], QWEN38_27B_ID, QWEN4_ID]);
     expect(pickCaptioner(local, QWEN38_27B_ID)?.clip_name).toBe(QWEN38_27B_ID);
     expect(pickCaptioner(local, JOYCAPTION_ID)?.clip_name).toBe(JOYCAPTION_ID);
+    expect(pickExpander(local, QWEN4_ID)?.clip_name).toBe(QWEN4_ID);
     expect(pickExpander(local, JOYCAPTION_ID)?.clip_name).toBe(local[0]);
     expect(pickCaptioner([], '')?.clip_name).toBe(QWEN38_27B_ID);
     expect(isQwen38(QWEN38_27B_ID)).toBe(true);
@@ -32,6 +33,7 @@ describe('prompt expander', () => {
     expect(captionerLabel(QWEN38_27B_ID)).toBe('Qwen3.8 27B Heretic');
     expect(captionerSubLabel(QWEN38_27B_ID)).toBe('mradermacher · LM Studio');
     expect(captionerLabel(JOYCAPTION_ID)).toBe('JoyCaption Beta One');
+    expect(captionerLabel(QWEN4_ID)).toBe('Qwen4 35B-A3B');
     expect(captionerSubLabel(JOYCAPTION_ID)).toBe('Q8_0 · NSFW · LM Studio');
   });
   it('builds queueable StudioLMStudioChat graphs for text and vision', () => {

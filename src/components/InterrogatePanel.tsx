@@ -11,8 +11,7 @@ import {
   interrogate,
   interrogateFile,
   interrogatorOptions,
-  isJoyCaption,
-  isQwen38,
+  isLmStudioModel,
   modifyCaption,
   pickCaptioner,
   refreshQwen38Status,
@@ -160,7 +159,7 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
   const clips = useCombo('CLIPLoader', 'clip_name');
   const models = useMemo(() => interrogatorOptions(clips, qwen38Available).map((c) => c.clip_name), [clips, qwen38Available]);
   const active = useMemo(() => pickCaptioner(clips, captioner, qwen38Available)?.clip_name, [clips, captioner, qwen38Available]);
-  const runningTag = isQwen38(active ?? '') ? ' (Qwen3.8 27B)' : isJoyCaption(active ?? '') ? ' (JoyCaption)' : '';
+  const runningTag = active && isLmStudioModel(active) ? ` (${captionerLabel(active)})` : '';
   useEffect(() => {
     void refreshQwen38Status();
   }, []);

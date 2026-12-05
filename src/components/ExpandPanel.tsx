@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { copyText } from '@/lib/browser';
 import { cn } from '@/lib/cn';
 import { BREAK_WORDS, cancelExpandJob, clearExpandQueue, countWords, expand, MAX_WORDS, selectExpandJob, useExpand } from '@/services/expand';
-import { expanderOptions, isQwen38, pickExpander, refreshQwen38Status, useInterrogate } from '@/services/interrogate';
+import { captionerLabel, expanderOptions, isLmStudioModel, pickExpander, refreshQwen38Status, useInterrogate } from '@/services/interrogate';
 import { useRuntime, useStudio } from '@/store/studio';
 import { useCombo } from './hooks';
 import { ModelRadios, WorkQueueList } from './InterrogatePanel';
@@ -18,7 +18,7 @@ export function ExpandPanel({ onUse }: { onUse: () => void }) {
   const models = useMemo(() => expanderOptions(clips, qwen38Available).map((c) => c.clip_name), [clips, qwen38Available]);
   const activeModel = useMemo(() => pickExpander(clips, captioner, qwen38Available)?.clip_name, [clips, captioner, qwen38Available]);
   const active = !!activeModel;
-  const usingQwen38 = isQwen38(activeModel ?? '');
+  const lmTag = activeModel && isLmStudioModel(activeModel) ? ` (${captionerLabel(activeModel)})` : '';
   const positive = useStudio((s) => s.positive);
   const setPrompt = useStudio((s) => s.setPrompt);
   const notify = useRuntime((s) => s.notify);
@@ -84,7 +84,7 @@ export function ExpandPanel({ onUse }: { onUse: () => void }) {
           onClear={clearExpandQueue}
         />
 
-        {!active && <p className="text-[11.5px] text-danger">No Qwen3.5 9B in models/text_encoders and LM Studio Qwen3.8 27B is unavailable.</p>}
+        {!active && <p className="text-[11.5px] text-danger">No Qwen3.5 9B in models/text_encoders and LM Studio is unavailable.</p>}
 
         <div>
           <FieldLabel
@@ -98,15 +98,7 @@ export function ExpandPanel({ onUse }: { onUse: () => void }) {
               ) : undefined
             }
           >
-            {status === 'queued'
-              ? usingQwen38
-                ? 'Queued (Qwen3.8 27B)…'
-                : 'Queued…'
-              : status === 'running'
-                ? usingQwen38
-                  ? 'Writing prompt (Qwen3.8 27B)…'
-                  : 'Writing prompt…'
-                : 'Expanded prompt'}
+            {status === 'queued' ? `Queued${lmTag}…` : status === 'running' ? `Writing prompt${lmTag}…` : 'Expanded prompt'}
           </FieldLabel>
           <div className="relative">
             <textarea

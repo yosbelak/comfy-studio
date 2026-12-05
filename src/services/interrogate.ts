@@ -20,6 +20,11 @@ export const QWEN38_27B_MODEL = 'minimax-h3-prompt-rewriter-qwen3.8-27b-ref2va-h
 export const QWEN38_27B_ID = `lmstudio:${QWEN38_27B_MODEL}`;
 export const QWEN38_27B_CAPTIONER: Captioner = { clip_name: QWEN38_27B_ID, type: 'lmstudio' };
 
+/** unsloth's Qwen4-35B-A3B GGUF (UD-IQ4_XS + F16 mmproj), hard-linked from the Unsloth Studio download. */
+export const QWEN4_MODEL = 'qwen4-35b-a3b';
+export const QWEN4_ID = `lmstudio:${QWEN4_MODEL}`;
+export const QWEN4_CAPTIONER: Captioner = { clip_name: QWEN4_ID, type: 'lmstudio' };
+
 export const JOYCAPTION_MODEL = 'llama-joycaption-beta-one-hf-llava';
 export const JOYCAPTION_ID = `lmstudio:${JOYCAPTION_MODEL}`;
 export const JOYCAPTION_CAPTIONER: Captioner = { clip_name: JOYCAPTION_ID, type: 'lmstudio' };
@@ -28,6 +33,7 @@ export const isLmStudioModel = (name: string) => name.startsWith('lmstudio:');
 export const lmStudioModelName = (name: string) => name.slice('lmstudio:'.length);
 export const isQwen38 = (name: string) => name === QWEN38_27B_ID;
 export const isJoyCaption = (name: string) => name === JOYCAPTION_ID;
+export const isQwen4 = (name: string) => name === QWEN4_ID;
 
 /**
  * Text encoders that can caption, with the CLIPLoader type that keeps their vision tower and LM head:
@@ -43,16 +49,16 @@ export function captionerOptions(clipFiles: string[]): Captioner[] {
   });
 }
 
-/** Interrogate offers installed Qwen3.5 9B text encoders plus LM Studio VLMs (Qwen3.8 27B & JoyCaption Beta One). */
+/** Interrogate offers installed Qwen3.5 9B text encoders plus LM Studio VLMs (Qwen3.8 27B, Qwen4 35B-A3B, JoyCaption Beta One). */
 export const interrogatorOptions = (clipFiles: string[], includeLmStudio = true): Captioner[] => {
   const local = captionerOptions(clipFiles).filter((c) => /qwen3.?5.*9b/i.test(c.clip_name));
-  return includeLmStudio ? [...local, QWEN38_27B_CAPTIONER, JOYCAPTION_CAPTIONER] : local;
+  return includeLmStudio ? [...local, QWEN38_27B_CAPTIONER, QWEN4_CAPTIONER, JOYCAPTION_CAPTIONER] : local;
 };
 
-/** Expand offers installed Qwen3.5 9B plus Qwen3.8 27B (text-only prompt expansion). */
+/** Expand offers installed Qwen3.5 9B plus Qwen3.8 27B and Qwen4 35B-A3B (text-only prompt expansion). */
 export const expanderOptions = (clipFiles: string[], includeLmStudio = true): Captioner[] => {
   const local = captionerOptions(clipFiles).filter((c) => /qwen3.?5.*9b/i.test(c.clip_name));
-  return includeLmStudio ? [...local, QWEN38_27B_CAPTIONER] : local;
+  return includeLmStudio ? [...local, QWEN38_27B_CAPTIONER, QWEN4_CAPTIONER] : local;
 };
 
 /** `preferred` if available, else the uncensored Qwen3.5 9B, else the first available option. */
@@ -73,6 +79,7 @@ export function pickExpander(clipFiles: string[], preferred = '', includeLmStudi
 export const captionerLabel = (name: string) => {
   if (isQwen38(name)) return 'Qwen3.8 27B Heretic';
   if (isJoyCaption(name)) return 'JoyCaption Beta One';
+  if (isQwen4(name)) return 'Qwen4 35B-A3B';
   const m = name.match(/qwen(\d)(?:\.?(\d))?(?:[-_. ]?(vl))?/i);
   const family = m ? `Qwen${m[1]}${m[2] ? `.${m[2]}` : ''}${m[3] ? '-VL' : ''}` : name;
   const size = name.match(/(\d+(?:\.\d+)?)b(?![a-z])/i)?.[1];
@@ -83,6 +90,7 @@ export const captionerLabel = (name: string) => {
 export const captionerSubLabel = (name: string) => {
   if (isQwen38(name)) return 'mradermacher · LM Studio';
   if (isJoyCaption(name)) return 'Q8_0 · NSFW · LM Studio';
+  if (isQwen4(name)) return 'unsloth IQ4_XS · LM Studio';
   return name.replace(/\.safetensors$/, '');
 };
 
@@ -225,14 +233,14 @@ export async function refreshQwen38Status(force = false): Promise<boolean> {
 export function currentCaptioner(): Captioner {
   const { captioner, qwen38Available } = useInterrogate.getState();
   const c = pickCaptioner(comboOptions(useRuntime.getState().objectInfo, 'CLIPLoader', 'clip_name'), captioner, qwen38Available);
-  if (!c) throw new Error('No Qwen3.5 9B in models/text_encoders and LM Studio Qwen3.8 27B is unavailable.');
+  if (!c) throw new Error('No Qwen3.5 9B in models/text_encoders and LM Studio is unavailable.');
   return c;
 }
 
 export function currentExpander(): Captioner {
   const { captioner, qwen38Available } = useInterrogate.getState();
   const c = pickExpander(comboOptions(useRuntime.getState().objectInfo, 'CLIPLoader', 'clip_name'), captioner, qwen38Available);
-  if (!c) throw new Error('No Qwen3.5 9B in models/text_encoders and LM Studio Qwen3.8 27B is unavailable.');
+  if (!c) throw new Error('No Qwen3.5 9B in models/text_encoders and LM Studio is unavailable.');
   return c;
 }
 
@@ -247,7 +255,7 @@ export interface Qwen38ChatRequest {
   top_k?: number;
 }
 
-/** Run an LM Studio VLM/LLM (Qwen3.8 27B or JoyCaption Beta One) through /studio/llm/chat. */
+/** Run an LM Studio VLM/LLM (Qwen3.8 27B, Qwen4 or JoyCaption Beta One) through /studio/llm/chat. */
 export async function runQwen38Chat(req: Qwen38ChatRequest): Promise<string> {
   const res = await fetch(`${comfy.baseUrl}/studio/llm/chat`, {
     method: 'POST',
