@@ -57,18 +57,39 @@ def _http_json(url: str, payload: dict | None = None, timeout: int = 10):
 
 
 def _list_loaded_models(endpoint: str) -> list[str] | None:
+    # LM Studio's /v1/models lists every DOWNLOADED model (JIT); /api/v0 says which are really loaded
     try:
+        data = _http_json(endpoint.rstrip("/") + "/api/v0/models", timeout=3)
+        return [m.get("id", "") for m in data.get("data", []) if isinstance(m, dict) and m.get("state") == "loaded"]
+    except Exception:
+        pass
+    try:  # other OpenAI-compatible servers
         data = _http_json(endpoint.rstrip("/") + "/v1/models", timeout=3)
         return [m.get("id", "") for m in data.get("data", []) if isinstance(m, dict)]
     except Exception:
         return None
 
 
+def _match_model(ids: list[str], *names: str) -> str | None:
+    """Exact id first, then substring; never a vision projector (JoyCaption's *-mmproj contains the model name)."""
+    ids = [i for i in ids if i and "mmproj" not in i.lower()]
+    wanted = [n.lower() for n in names if n]
+    for n in wanted:
+        for i in ids:
+            if i.lower() == n:
+                return i
+    for n in wanted:
+        for i in ids:
+            if n in i.lower() or i.lower() in n:
+                return i
+    return None
+
+
 def _detect_lms_endpoint(lms: str | None) -> str | None:
     if not lms:
         return None
     try:
-        res = subprocess.run([lms, "status"], capture_output=True, text=True, timeout=10)
+        res = subprocess.run([lms, "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
         text = (res.stdout or "") + "\n" + (res.stderr or "")
         m = re.search(r"Server:\s*ON\s*\(port:\s*(\d+)\)", text, re.I)
         if m:
@@ -83,18 +104,12 @@ def _resolve_lms_model_key(lms: str | None, model: str) -> str:
     if not lms:
         return model
     try:
-        res = subprocess.run([lms, "ls", "--json"], capture_output=True, text=True, timeout=10)
+        res = subprocess.run([lms, "ls", "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
         items = json.loads(res.stdout or "[]")
         if not isinstance(items, list):
             return model
-        needle = model.lower()
         keys = [str(it.get("modelKey") or "") for it in items if isinstance(it, dict) and it.get("modelKey")]
-        for k in keys:
-            if k.lower() == needle:
-                return k
-        for k in keys:
-            if needle in k.lower() or k.lower() in needle:
-                return k
+        return _match_model(keys, model) or model
     except Exception:
         pass
     return model
@@ -153,7 +168,7 @@ def get_status(endpoint: str = DEFAULT_ENDPOINT, model: str = DEFAULT_MODEL) -> 
         "endpoint": endpoint,
         "model": model,
         "serverReachable": loaded is not None,
-        "modelLoaded": bool(loaded and any(model.lower() in m.lower() for m in loaded)),
+        "modelLoaded": bool(loaded and _match_model(loaded, model)),
         "lmsInstalled": bool(lms),
     }
 
@@ -210,7 +225,7 @@ def chat_completion(
             _free_comfy_vram()
 
         if loaded is None and lms and _is_loopback(endpoint):
-            subprocess.run([lms, "server", "start"], capture_output=True, text=True, timeout=30)
+            subprocess.run([lms, "server", "start"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
             for _ in range(10):
                 time.sleep(0.5)
                 detected = _detect_lms_endpoint(lms)
@@ -226,7 +241,7 @@ def chat_completion(
             )
 
         load_key = _resolve_lms_model_key(lms, model)
-        matched_model = next((m for m in loaded if model.lower() in m.lower() or load_key.lower() in m.lower()), None)
+        matched_model = _match_model(loaded, load_key, model)
         if not matched_model and lms and _is_loopback(endpoint):
             ctx = "8192" if "joycaption" in load_key.lower() else "16384"
             # Qwen4 35B-A3B is ~31 GB: let LM Studio pick a partial offload instead of failing on "max"
@@ -235,14 +250,19 @@ def chat_completion(
                 [lms, "load", load_key, *gpu, "--context-length", ctx, "--yes"],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=180,
             )
             if res.returncode != 0:
                 raise RuntimeError(f"lms load failed: {(res.stderr or res.stdout).strip()[-300:]}")
             loaded = _list_loaded_models(endpoint) or []
-            matched_model = next((m for m in loaded if load_key.lower() in m.lower() or model.lower() in m.lower()), load_key)
+            matched_model = _match_model(loaded, load_key, model) or load_key
 
         target_model = matched_model or model
+        if "heretic" in target_model.lower():
+            # the Ref2VA rewriter reasons (~4k tokens) even with thinking off; a 512-768 budget ends with empty content
+            max_tokens = max(int(max_tokens), 8192)
         payload = {
             "model": target_model,
             "messages": messages,
@@ -258,7 +278,7 @@ def chat_completion(
             payload["chat_template_kwargs"] = {"enable_thinking": False}
 
         try:
-            data = _http_json(endpoint + "/v1/chat/completions", payload=payload, timeout=300)
+            data = _http_json(endpoint + "/v1/chat/completions", payload=payload, timeout=600)
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", errors="replace")[:400]
             raise RuntimeError(f"LM Studio HTTP {e.code}: {body}") from e
@@ -267,7 +287,7 @@ def chat_completion(
         finally:
             if auto_unload and lms and _is_loopback(endpoint):
                 try:
-                    subprocess.run([lms, "unload", target_model], capture_output=True, text=True, timeout=30)
+                    subprocess.run([lms, "unload", target_model], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
                 except Exception:
                     pass
 

@@ -98,6 +98,13 @@ async def main():
             assert out_tuple == ("A dense paragraph.",) and seen["model"] == "llama-joycaption-beta-one-hf-llava", (out_tuple, seen)
         finally:
             mod.qwen_llm.chat_completion = orig_chat
+        # model matching never picks JoyCaption's vision projector (it contains the model name)
+        m = mod.qwen_llm._match_model
+        ids = ["llama-joycaption-beta-one-hf-llava-mmproj", "llama-joycaption-beta-one-hf-llava", "minimax-h3-prompt-rewriter-qwen3.8-27b-ref2va-heretic"]
+        assert m(ids, "llama-joycaption-beta-one-hf-llava") == ids[1]
+        assert m(ids, "joycaption") == ids[1]
+        assert m(ids[:1], "llama-joycaption-beta-one-hf-llava") is None
+        assert m(ids, "qwen3.8-27b") == ids[2]
     print(f"ok: /studio/ serves index + {len(assets)} assets + /studio/llm/*")
 
 
