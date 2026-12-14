@@ -32,8 +32,8 @@ export const badgeColor = (badge: string) =>
     ? 'var(--color-k2)'
     : badge.startsWith('H3')
       ? 'var(--color-h3)'
-      : badge === 'UPSCALE'
-        ? 'var(--color-accent)'
+      : badge === 'UPSCALE' || badge === 'KANDINSKY-SR'
+        ? 'var(--color-sr)'
         : 'var(--color-std)';
 
 /** Folder heuristics so each profile's pickers lead with the right files. */

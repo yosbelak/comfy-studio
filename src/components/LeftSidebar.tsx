@@ -1,9 +1,9 @@
-import { Bookmark, Image, Plus, Trash2, Zap } from 'lucide-react';
+import { ArrowRight, Bookmark, Check, Image, Plus, Trash2, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '@/lib/cn';
-import { KREA2_STYLES } from '@/lib/pipelines';
+import { kandinskyInputCapMp, KREA2_STYLES } from '@/lib/pipelines';
 import { BUILTIN_PRESETS, type Preset } from '@/lib/presets';
-import { useStudio } from '@/store/studio';
+import { useRuntime, useStudio } from '@/store/studio';
 import type { Krea2Style, ProfileId } from '@/types/comfy';
 import { isH3File, isKrea2File, PROFILE_META, useCombo } from './hooks';
 import { LoraStack } from './RightDeck';
@@ -15,11 +15,92 @@ export function EngineSettings() {
   return (
     <>
       {profile === 'krea2' && <Krea2Panel />}
-      {profile === 'h3' && <H3Panel />}
-      {profile === 'h3' && <RefinePanel />}
+      {profile === 'h3' && (
+        <>
+          <H3PipelineStrip />
+          <H3Panel />
+          <RefinePanel />
+          <H3KandinskyPanel />
+        </>
+      )}
     </>
   );
 }
+
+/** Compact interactive pipeline flow bar shown at the top of multi-stage engines. */
+function PipelineStrip({
+  steps,
+}: {
+  steps: { label: string; sub?: string; active: boolean; color: string; onToggle?: () => void; title?: string }[];
+}) {
+  return (
+    <div className="border-b border-ink-800/80 bg-ink-950/40 px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center gap-1">
+        {steps.map((st, i) => {
+          const Tag = st.onToggle ? 'button' : 'span';
+          return (
+            <div key={st.label} className="inline-flex items-center gap-1">
+              {i > 0 && <ArrowRight className="size-3 shrink-0 text-ink-600" />}
+              <Tag
+                type={st.onToggle ? 'button' : undefined}
+                onClick={st.onToggle}
+                title={st.title ?? (st.onToggle ? `Click to ${st.active ? 'disable' : 'enable'} ${st.label}` : undefined)}
+                aria-pressed={st.onToggle ? st.active : undefined}
+                className={cn(
+                  'inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-[10.5px] leading-none transition-colors',
+                  st.onToggle && 'cursor-pointer hover:border-white/25 focus-visible:outline-2 focus-visible:outline-accent',
+                  st.active ? 'border-white/15 bg-white/[0.07] text-ink-100' : 'border-dashed border-ink-700/90 text-ink-500 hover:text-ink-300',
+                )}
+              >
+                <span className="size-1.5 shrink-0 rounded-full" style={{ background: st.active ? st.color : 'var(--color-ink-600)' }} />
+                <span>{st.label}</span>
+                {st.sub && <span className="opacity-65">{st.sub}</span>}
+              </Tag>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function H3PipelineStrip() {
+  const h = useStudio((s) => s.h3);
+  const update = useStudio((s) => s.updateH3);
+  return (
+    <PipelineStrip
+      steps={[
+        { label: 'H3', active: true, color: 'var(--color-h3)' },
+        {
+          label: 'Krea 2',
+          sub: h.refine ? `${h.refineDenoise}` : 'off',
+          active: h.refine,
+          color: 'var(--color-k2)',
+          onToggle: () => update({ refine: !h.refine }),
+        },
+        {
+          label: 'Kandinsky',
+          sub: h.kandinskySr ? `${h.srScale ?? '2x'}·c${h.srCreativity ?? 6}` : 'off',
+          active: !!h.kandinskySr,
+          color: 'var(--color-sr)',
+          onToggle: () => update({ kandinskySr: !h.kandinskySr }),
+        },
+      ]}
+    />
+  );
+}
+
+const StageBadge = ({ active, text, color }: { active: boolean; text: string; color?: string }) => (
+  <span
+    className={cn(
+      'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[10px]',
+      active ? 'border-white/15 bg-white/[0.06] text-ink-200' : 'border-ink-800 text-ink-500',
+    )}
+  >
+    <span className="size-1.5 rounded-full" style={{ background: active ? (color ?? 'var(--color-accent)') : 'var(--color-ink-600)' }} />
+    {text}
+  </span>
+);
 
 const ENGINE_ICONS: Record<ProfileId, typeof Zap> = { krea2: Zap, h3: Image };
 
@@ -40,9 +121,10 @@ export function EnginePills({ className }: { className?: string }) {
             aria-checked={active}
             title={m.sub}
             onClick={() => setProfile(id)}
+            style={active ? { boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${m.color} 38%, transparent)` } : undefined}
             className={cn(
-              'flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[12.5px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:h-9',
-              active ? 'bg-white/12 text-ink-100' : 'text-ink-400 hover:bg-white/5 hover:text-ink-200',
+              'flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[12.5px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:h-9 max-md:gap-1 max-md:px-1.5 max-md:text-[11.5px]',
+              active ? 'bg-white/10 text-ink-100' : 'text-ink-400 hover:bg-white/5 hover:text-ink-200',
             )}
           >
             <Icon className="size-3.5 shrink-0" style={{ color: active ? m.color : undefined }} />
@@ -172,9 +254,16 @@ function RefinePanel() {
   const size = useStudio((s) => s.sampling.h3);
   const unets = useCombo('UNETLoader', 'unet_name');
   const accent = 'var(--color-k2)';
-  const out = `${Math.round((size.width * h.refineScale) / 16) * 16}×${Math.round((size.height * h.refineScale) / 16) * 16}`;
+  const outW = Math.round((size.width * h.refineScale) / 16) * 16;
+  const outH = Math.round((size.height * h.refineScale) / 16) * 16;
+  const outMp = (outW * outH) / 1048576;
+  const out = `${outW}×${outH}`;
   return (
-    <Section title="Krea 2 refine">
+    <Section
+      title="Krea 2 refine"
+      defaultOpen={h.refine}
+      summary={<StageBadge active={h.refine} text={h.refine ? `${h.refineDenoise} · ${h.refineSteps}st` : 'off'} color="var(--color-k2)" />}
+    >
       <div className="space-y-3">
         <Toggle checked={h.refine} onChange={(refine) => update({ refine })} label={`Refine the ${PROFILE_META.h3.label} image with Krea 2`} />
         {h.refine && (
@@ -185,7 +274,12 @@ function RefinePanel() {
             </div>
             <SliderField label="Denoise" hint="how much Krea 2 repaints" value={h.refineDenoise} onChange={(refineDenoise) => update({ refineDenoise })} min={0.05} max={1} step={0.05} accent={accent} />
             <SliderField label="Steps" value={h.refineSteps} onChange={(refineSteps) => update({ refineSteps: Math.round(refineSteps) })} min={1} max={12} step={1} accent={accent} />
-            <SliderField label="Refine size" hint={`× first stage · ${out}`} value={h.refineScale} onChange={(refineScale) => update({ refineScale })} min={1} max={3} step={0.05} format={(v) => `×${v}`} accent={accent} />
+            <SliderField label="Refine size" hint={`× first stage · ${out}`} value={h.refineScale} onChange={(refineScale) => update({ refineScale })} min={0.5} max={3} step={0.05} format={(v) => `×${v}`} accent={accent} />
+            {outMp > 4.2 && (
+              <p className="text-[11px] leading-snug text-amber-300/90">
+                Krea 2 refine is running at {outMp.toFixed(1)} MP — past 4 MP it gets much slower. Lower Dimensions or set Refine size below ×1 for faster renders.
+              </p>
+            )}
             <LoraStack inRefine />
             <p className="text-[11.5px] text-ink-500">Encoder, VAE and turbo LoRA come from the Krea 2 engine; euler / simple, cfg 1.</p>
           </>
@@ -195,14 +289,169 @@ function RefinePanel() {
   );
 }
 
+/** Shared Kandinsky ImageSR 2.0 controls for both H3 Image and Realism Pro. */
+function KandinskySrFields({
+  enabled,
+  toggleLabel,
+  srModel,
+  srVae,
+  srScale,
+  srCreativity,
+  downsizeEnabled,
+  downsizeMp,
+  onChange,
+}: {
+  enabled: boolean;
+  toggleLabel: string;
+  srModel: string;
+  srVae: string;
+  srScale: '2x' | '4x';
+  srCreativity: number;
+  downsizeEnabled: boolean;
+  downsizeMp: number;
+  onChange: (patch: {
+    enabled?: boolean;
+    srModel?: string;
+    srVae?: string;
+    srScale?: '2x' | '4x';
+    srCreativity?: number;
+    downsizeEnabled?: boolean;
+    downsizeMp?: number;
+  }) => void;
+}) {
+  const vaes = useCombo('VAELoader', 'vae_name');
+  const srModels = useCombo('KandinskyImageSRLoader', 'model');
+  const hasNode = useRuntime((s) => !s.objectInfo || !!s.objectInfo.KandinskyImageSRUpscale);
+  const accent = 'var(--color-sr)';
+
+  return (
+    <div className="space-y-3">
+      {!hasNode && <p className="text-[11.5px] text-danger">ComfyUI-KandinskySR is not installed on this server.</p>}
+      <Toggle checked={enabled} onChange={(v) => onChange({ enabled: v })} disabled={!hasNode && !enabled} label={toggleLabel} />
+      {enabled && (
+        <>
+          <div>
+            <FieldLabel>Kandinsky SR model</FieldLabel>
+            <ModelPicker value={srModel} options={srModels.length ? srModels : [srModel]} onChange={(m) => onChange({ srModel: m })} />
+          </div>
+          <div>
+            <FieldLabel hint="FLUX.1 ae.safetensors">SR VAE</FieldLabel>
+            <ModelPicker value={srVae} options={vaes} onChange={(v) => onChange({ srVae: v })} />
+          </div>
+          <div>
+            <FieldLabel hint="Kandinsky SR 2.0">Scale</FieldLabel>
+            <Segmented<'2x' | '4x'>
+              className="w-full"
+              value={srScale}
+              onChange={(v) => onChange({ srScale: v })}
+              options={[
+                { value: '2x', label: '2x' },
+                { value: '4x', label: '4x (Beast)' },
+              ]}
+            />
+          </div>
+          <SliderField label="Creativity" hint="0 faithful · 6–8 crisp detail" value={srCreativity} onChange={(v) => onChange({ srCreativity: Math.round(v) })} min={0} max={8} step={1} accent={accent} />
+          <Toggle checked={downsizeEnabled} onChange={(v) => onChange({ downsizeEnabled: v })} label="Downsize final output" />
+          {downsizeEnabled && (
+            <SliderField label="Final size" value={downsizeMp} onChange={(v) => onChange({ downsizeMp: v })} min={1} max={16} step={0.5} format={(v) => `${v} MP`} accent={accent} />
+          )}
+          <p className="text-[11px] leading-snug text-ink-500">
+            Inputs above {kandinskyInputCapMp(srScale, downsizeEnabled, downsizeMp)} MP are auto pre-scaled before {srScale} SR so Kandinsky stays fast (~16–24 MP internal).
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Optional Kandinsky ImageSR 2.0 pass after H3 (or after H3 -> Krea 2 refine). */
+function H3KandinskyPanel() {
+  const h = useStudio((s) => s.h3);
+  const update = useStudio((s) => s.updateH3);
+  const srScale = h.srScale ?? '2x';
+  const srCreativity = h.srCreativity ?? 6;
+  const downsizeEnabled = h.downsizeEnabled ?? true;
+  const downsizeMp = h.downsizeMp ?? 4;
+  return (
+    <Section
+      title="Kandinsky ImageSR 2.0"
+      defaultOpen={!!h.kandinskySr}
+      summary={
+        <StageBadge
+          active={!!h.kandinskySr}
+          text={h.kandinskySr ? `${srScale} · c${srCreativity}${downsizeEnabled ? ` → ${downsizeMp}MP` : ''}` : 'off'}
+          color="var(--color-sr)"
+        />
+      }
+    >
+      <KandinskySrFields
+        enabled={!!h.kandinskySr}
+        toggleLabel={`Sharpen / upscale ${h.refine ? 'after Krea 2 refine' : 'after H3'}`}
+        srModel={h.srModel ?? 'kandinsky-sr\\kandinsky_image_sr_2.0_int8_convrot.safetensors'}
+        srVae={h.srVae ?? 'ae.safetensors'}
+        srScale={srScale}
+        srCreativity={srCreativity}
+        downsizeEnabled={downsizeEnabled}
+        downsizeMp={downsizeMp}
+        onChange={({ enabled, ...rest }) => update({ ...(enabled !== undefined ? { kandinskySr: enabled } : {}), ...rest })}
+      />
+    </Section>
+  );
+}
+
+function presetMatches(p: Preset, s: ReturnType<typeof useStudio.getState>): boolean {
+  if (p.profile !== s.profile) return false;
+  const samp = s.sampling[p.profile];
+  if (p.sampling) {
+    for (const [k, v] of Object.entries(p.sampling)) {
+      if (v !== undefined && samp[k as keyof typeof samp] !== v) return false;
+    }
+  }
+  if (p.krea2) {
+    if (p.krea2.variant !== undefined && s.krea2.variant !== p.krea2.variant) return false;
+    if (p.krea2.turboLora !== undefined && s.krea2.turboLora !== p.krea2.turboLora) return false;
+  }
+  if (p.h3) {
+    if (p.h3.refine !== undefined && s.h3.refine !== p.h3.refine) return false;
+    if (p.h3.kandinskySr !== undefined && !!s.h3.kandinskySr !== !!p.h3.kandinskySr) return false;
+    if (p.h3.kandinskySr) {
+      if (p.h3.srScale !== undefined && (s.h3.srScale ?? '2x') !== p.h3.srScale) return false;
+      if (p.h3.srCreativity !== undefined && (s.h3.srCreativity ?? 6) !== p.h3.srCreativity) return false;
+      if (p.h3.downsizeEnabled !== undefined && (s.h3.downsizeEnabled ?? true) !== p.h3.downsizeEnabled) return false;
+      if (p.h3.downsizeEnabled && p.h3.downsizeMp !== undefined && (s.h3.downsizeMp ?? 4) !== p.h3.downsizeMp) return false;
+    }
+  }
+  if (p.megapixels !== undefined) {
+    const actualMp = (samp.width * samp.height) / 1048576;
+    if (Math.abs(actualMp - p.megapixels) > 0.45) return false;
+  }
+  return true;
+}
+
+function deriveUserTags(p: Preset): string[] {
+  const tags: string[] = [];
+  if (p.sampling?.steps) tags.push(`${p.sampling.steps} st`);
+  if (p.profile === 'krea2' && p.krea2?.variant) tags.push(p.krea2.variant === 'turbo' ? 'Turbo' : 'RAW');
+  if (p.profile === 'h3') {
+    if (p.h3?.refine) tags.push('H3 → K2');
+    if (p.h3?.kandinskySr) tags.push(`SR ${p.h3.srScale ?? '2x'} · c${p.h3.srCreativity ?? 6}`);
+  }
+  return tags;
+}
+
+function tagStyle(tag: string): string {
+  if (/^SR\b/i.test(tag)) return 'border-sr/30 bg-sr/10 text-sr';
+  if (/K2|Turbo|RAW/i.test(tag)) return 'border-k2/30 bg-k2/10 text-k2';
+  if (/^H3/i.test(tag)) return 'border-h3/30 bg-h3/10 text-h3';
+  return 'border-white/10 bg-white/[0.04] text-ink-300';
+}
+
 export function PresetList() {
-  const profile = useStudio((s) => s.profile);
-  const userPresets = useStudio((s) => s.userPresets);
-  const applyPreset = useStudio((s) => s.applyPreset);
-  const save = useStudio((s) => s.saveUserPreset);
-  const del = useStudio((s) => s.deleteUserPreset);
+  const state = useStudio();
+  const { profile, userPresets, applyPreset, saveUserPreset: save, deleteUserPreset: del } = state;
   const [naming, setNaming] = useState<string | null>(null);
   const presets: Preset[] = [...BUILTIN_PRESETS, ...userPresets].filter((p) => p.profile === profile);
+  const accent = PROFILE_META[profile].color;
   return (
     <Section
       title="Presets"
@@ -215,7 +464,7 @@ export function PresetList() {
     >
       {naming !== null && (
         <form
-          className="mb-2 flex gap-1.5"
+          className="mb-2.5 flex gap-1.5"
           onSubmit={(e) => {
             e.preventDefault();
             if (naming.trim()) save(naming.trim());
@@ -235,23 +484,53 @@ export function PresetList() {
           </Button>
         </form>
       )}
-      <div className="space-y-0.5">
-        {presets.map((p) => (
-          <div key={p.id} className="group relative">
-            <button onClick={() => applyPreset(p)} className="w-full rounded-md px-2.5 py-2 text-left hover:bg-ink-800 focus-visible:outline-2 focus-visible:outline-accent">
-              <span className="flex items-center gap-1.5 text-[12.5px] text-ink-200">
-                {!p.builtin && <Bookmark className="size-3 text-accent" />}
-                {p.label}
-              </span>
-              <span className="mt-0.5 block text-[11.5px] leading-snug text-ink-500">{p.description}</span>
-            </button>
-            {!p.builtin && (
-              <IconButton label="Delete preset" className="absolute right-1 top-1.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" onClick={() => del(p.id)}>
-                <Trash2 className="size-3.5" />
-              </IconButton>
-            )}
-          </div>
-        ))}
+      <div className="space-y-2">
+        {presets.map((p) => {
+          const active = presetMatches(p, state);
+          const tags = p.tags ?? deriveUserTags(p);
+          return (
+            <div key={p.id} className="group relative">
+              <button
+                onClick={() => applyPreset(p)}
+                aria-pressed={active}
+                style={active ? { borderColor: `color-mix(in srgb, ${accent} 55%, transparent)` } : undefined}
+                className={cn(
+                  'w-full rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent',
+                  active
+                    ? 'bg-white/[0.06] shadow-[0_1px_0_rgb(255_255_255/0.04)_inset]'
+                    : 'border-ink-800 bg-ink-950/60 hover:border-ink-700 hover:bg-ink-900/80',
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-medium text-ink-100">
+                    {!p.builtin && <Bookmark className="size-3 shrink-0 text-accent" />}
+                    <span className="truncate">{p.label}</span>
+                  </span>
+                  {active && (
+                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 font-mono text-[9.5px] font-medium" style={{ color: accent, background: `color-mix(in srgb, ${accent} 14%, transparent)` }}>
+                      <Check className="size-2.5" /> Active
+                    </span>
+                  )}
+                </div>
+                {tags.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {tags.map((t) => (
+                      <span key={t} className={cn('rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-none', tagStyle(t))}>
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <span className="mt-1.5 block text-[11.5px] leading-snug text-ink-400">{p.description}</span>
+              </button>
+              {!p.builtin && (
+                <IconButton label="Delete preset" className="absolute right-1.5 top-1.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" onClick={() => del(p.id)}>
+                  <Trash2 className="size-3.5" />
+                </IconButton>
+              )}
+            </div>
+          );
+        })}
       </div>
     </Section>
   );

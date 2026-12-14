@@ -92,7 +92,7 @@ export function DenoisePanel() {
         <div className="space-y-3">
           <SliderField label="Strength" hint="low = stays close to the original" value={i.denoise} onChange={(denoise) => update({ denoise })} min={0.05} max={1} step={0.05} accent="var(--color-k2)" />
           <Toggle checked={i.autoCaption} onChange={(autoCaption) => update({ autoCaption })} label="Write a prompt from the image" />
-          <p className="-mt-1.5 text-[11px] leading-snug text-ink-500">Images made in the studio reuse their own prompt. Other images are described by Qwen3.5 9B.</p>
+          <p className="-mt-1.5 text-[11px] leading-snug text-ink-500">Images made in the studio reuse their own prompt. Other images are described by the Interrogate model.</p>
           {i.autoCaption && i.caption && (
             <p className="line-clamp-4 text-[11px] leading-snug text-ink-500" title={i.caption}>
               {i.caption}

@@ -8,7 +8,7 @@ export function describeNode(id: string, n: ApiNode | undefined): string {
   if (!n) return `Node ${id}`;
   const i = n.inputs ?? {};
   // node-id prefixes the pipeline gives its sub-graphs
-  const stage = id.startsWith('k2_') ? 'Krea 2 refine · ' : id.startsWith('i2i_') ? 'Input image · ' : '';
+  const stage = id.startsWith('k2_') ? 'Krea 2 refine · ' : id.startsWith('i2i_') ? 'Input image · ' : id.startsWith('sr_') ? 'Kandinsky SR · ' : '';
   const title = n._meta?.title ?? '';
   const what = ((): string => {
     switch (n.class_type) {
@@ -65,6 +65,12 @@ export function describeNode(id: string, n: ApiNode | undefined): string {
       case 'SeedVR2PostProcessing':
       case 'ResizeImageMaskNode':
         return `SeedVR2 upscale: ${n.class_type.replace(/^SeedVR2/, '').replace(/Node$/, '').toLowerCase() || 'resize'}`;
+      case 'KandinskyImageSRLoader':
+        return `Loading ${file(i.model)}`;
+      case 'KandinskyImageSRUpscale':
+        return `Upscaling ${i.scale} (creativity ${i.creativity})`;
+      case 'ImageScaleToTotalPixels':
+        return id === 'sr_pre' ? `Pre-scaling input to ${i.megapixels} MP` : `Downsizing to ${i.megapixels} MP`;
       default:
         return title && !title.startsWith('studio:') ? title : n.class_type;
     }

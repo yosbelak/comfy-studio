@@ -25,7 +25,8 @@ export function refineOf(r: Pick<GenerationRequest, 'profile' | 'h3'>): RefineSe
 
 export function profileBadge(req: Pick<GenerationRequest, 'profile' | 'krea2' | 'h3' | 'img2img'>): string {
   if (req.profile === 'krea2') return req.img2img ? 'K2-I2I' : req.krea2.variant === 'turbo' ? 'K2-TURBO' : 'K2-RAW';
-  return refineOf(req) ? 'H3-K2' : 'H3-IMG';
+  const sr = req.h3.kandinskySr && req.h3.srModel && req.h3.srVae ? '-SR' : '';
+  return refineOf(req) ? `H3-K2${sr}` : `H3-IMG${sr}`;
 }
 
 function today(): string {
@@ -102,6 +103,41 @@ export interface BuildResult {
   seed: number;
 }
 
+const TILED_VAE_MP = 4.5;
+const TILED_VAE_OPTS = { tile_size: 1024, overlap: 64, temporal_size: 64, temporal_overlap: 8 };
+
+/**
+ * Optimal Kandinsky SR input cap (MP) so 4x (16x pixels) / 2x (4x pixels) doesn't compute
+ * 200+ MP (350+ tiles) just to downsize back to 4 MP.
+ * - With downsize ON: targets min(24, max(downsizeMp * 4, 8)) MP (2x supersampled per axis).
+ * - With downsize OFF: caps output around 24 MP (~30-36 tiles, ~15s on 3090).
+ */
+export function kandinskyInputCapMp(scale: '2x' | '4x', downsizeEnabled: boolean, downsizeMp: number): number {
+  const factor2 = scale === '4x' ? 16 : 4;
+  const targetOutMp = downsizeEnabled ? Math.min(24, Math.max(downsizeMp * 4, 8)) : 24;
+  return Math.round((targetOutMp / factor2) * 100) / 100;
+}
+
+function setVaeDecode(g: ApiPrompt, id: string, samples: [string, number], vae: [string, number], pixelsCount: number, title: string): ApiPrompt {
+  const tiled = pixelsCount > TILED_VAE_MP * 1048576;
+  return {
+    ...g,
+    [id]: tiled
+      ? { class_type: 'VAEDecodeTiled', inputs: { samples, vae, ...TILED_VAE_OPTS }, _meta: { title: `${title} (tiled)` } }
+      : { class_type: 'VAEDecode', inputs: { samples, vae }, _meta: { title } },
+  };
+}
+
+function setVaeEncode(g: ApiPrompt, id: string, pixels: [string, number], vae: [string, number], pixelsCount: number, title: string): ApiPrompt {
+  const tiled = pixelsCount > TILED_VAE_MP * 1048576;
+  return {
+    ...g,
+    [id]: tiled
+      ? { class_type: 'VAEEncodeTiled', inputs: { pixels, vae, ...TILED_VAE_OPTS }, _meta: { title: `${title} (tiled)` } }
+      : { class_type: 'VAEEncode', inputs: { pixels, vae }, _meta: { title } },
+  };
+}
+
 export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
   // 1. template
   let g: ApiPrompt = r.profile === 'krea2' ? krea2Template(r) : h3Template(r);
@@ -124,9 +160,12 @@ export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
     const ref = r.img2img.image;
     g.i2i_load = { class_type: 'LoadImage', inputs: { image: `${ref.subfolder ? `${ref.subfolder}/` : ''}${ref.filename} [${ref.type}]` }, _meta: { title: 'Input image' } };
     g.i2i_scale = { class_type: 'ImageScale', inputs: { image: ['i2i_load', 0], upscale_method: 'lanczos', width: s.width, height: s.height, crop: 'center' }, _meta: { title: 'Scale input' } };
-    g.i2i_enc = { class_type: 'VAEEncode', inputs: { pixels: ['i2i_scale', 0], vae: ['vae', 0] }, _meta: { title: 'Encode input' } };
+    g = setVaeEncode(g, 'i2i_enc', ['i2i_scale', 0], ['vae', 0], s.width * s.height, 'Encode input');
     g.latent = { class_type: 'RepeatLatentBatch', inputs: { samples: ['i2i_enc', 0], amount: s.batch }, _meta: { title: 'studio:latent (input image)' } };
     g = setInputs(g, a.sampler, { denoise: r.img2img.denoise });
+  }
+  if (s.width * s.height > TILED_VAE_MP * 1048576 && g.decode?.class_type === 'VAEDecode') {
+    g = setVaeDecode(g, 'decode', g.decode.inputs.samples as [string, number], g.decode.inputs.vae as [string, number], s.width * s.height, 'studio:decode');
   }
   for (const [id, n] of Object.entries(g)) {
     if (n.class_type === 'SaveImage') g = setInputs(g, id, { filename_prefix: `${r.filenamePrefix || 'studio'}/${today()}/${profileBadge(r)}` });
@@ -168,9 +207,48 @@ export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
       g.k2_scale = { class_type: 'ImageScale', inputs: { image: pixels, upscale_method: 'lanczos', width, height, crop: 'center' }, _meta: { title: `Scale ×${refine.refineScale} for Krea 2` } };
       pixels = ['k2_scale', 0];
     }
-    g.k2_latent = { class_type: 'VAEEncode', inputs: { pixels, vae: ['k2_vae', 0] }, _meta: { title: 'Encode first stage for Krea 2' } };
+    g = setVaeEncode(g, 'k2_latent', pixels, ['k2_vae', 0], width * height, 'Encode first stage for Krea 2');
     g = setInputs(g, 'k2_sampler', { denoise: refine.refineDenoise });
     g = setInputs(g, 'k2_save', { filename_prefix: `${r.filenamePrefix || 'studio'}/${today()}/${profileBadge(r)}` });
+  }
+
+  // 5b. Optional Kandinsky ImageSR 2.0 pass on H3 (after Krea 2 refine if enabled, or after H3 decode)
+  if (r.profile === 'h3' && r.h3.kandinskySr && r.h3.srModel && r.h3.srVae) {
+    const saveId = refine ? 'k2_save' : 'save';
+    let srcImg = (g[saveId]?.inputs.images ?? [refine ? 'k2_decode' : 'decode', 0]) as [string, number];
+    const scale = r.h3.srScale ?? '2x';
+    const creativity = r.h3.srCreativity ?? 6;
+    const downsizeOn = r.h3.downsizeEnabled ?? true;
+    const downsizeMp = r.h3.downsizeMp ?? 4;
+    const inW = refine ? snap16(s.width * refine.refineScale) : Math.max(32, Math.round(s.width / 32) * 32);
+    const inH = refine ? snap16(s.height * refine.refineScale) : Math.max(32, Math.round(s.height / 32) * 32);
+    const inMp = (inW * inH) / 1048576;
+    const capMp = kandinskyInputCapMp(scale, downsizeOn, downsizeMp);
+    if (inMp > capMp * 1.05) {
+      g.sr_pre = {
+        class_type: 'ImageScaleToTotalPixels',
+        inputs: { image: srcImg, upscale_method: 'lanczos', megapixels: capMp, resolution_steps: 16 },
+        _meta: { title: `Pre-scale for SR (${capMp} MP)` },
+      };
+      srcImg = ['sr_pre', 0];
+    }
+    g.sr_model = { class_type: 'KandinskyImageSRLoader', inputs: { model: r.h3.srModel }, _meta: { title: 'Kandinsky ImageSR 2.0' } };
+    g.sr_vae = { class_type: 'VAELoader', inputs: { vae_name: r.h3.srVae }, _meta: { title: 'FLUX.1 VAE' } };
+    g.sr_upscale = {
+      class_type: 'KandinskyImageSRUpscale',
+      inputs: { model: ['sr_model', 0], vae: ['sr_vae', 0], image: srcImg, scale, creativity, tile_batch_size: 1, kernels: 'fast' },
+      _meta: { title: `Kandinsky ImageSR ${scale} (c=${creativity})` },
+    };
+    let finalImg: [string, number] = ['sr_upscale', 0];
+    if (downsizeOn) {
+      g.sr_down = {
+        class_type: 'ImageScaleToTotalPixels',
+        inputs: { image: finalImg, upscale_method: 'lanczos', megapixels: downsizeMp, resolution_steps: 16 },
+        _meta: { title: `Downsize (${downsizeMp} MP)` },
+      };
+      finalImg = ['sr_down', 0];
+    }
+    g = setInputs(g, saveId, { images: finalImg });
   }
 
   return { prompt: g, issues: validateGraph(g), seed };
@@ -188,7 +266,9 @@ function prefixGraph(g: ApiPrompt, p: string): ApiPrompt {
   return out;
 }
 
-/** SeedVR2 7B sharp upscale of an existing output (same wiring as "Krea2 Max Res + SeedVR2 4K"). */
+/** SeedVR2PostProcessing color_correction_method values. */
+export type ColorCorrection = 'lab' | 'wavelet' | 'adain' | 'none';
+
 /** SeedVR2 DiT + VAE from the installed files (prefers the 7B sharp build), or null if missing. */
 export function pickSeedVR2(unets: string[], vaes: string[]): { unet: string; vae: string } | null {
   const dits = unets.filter((n) => /seedvr2/i.test(n));
@@ -197,7 +277,8 @@ export function pickSeedVR2(unets: string[], vaes: string[]): { unet: string; va
   return unet && vae ? { unet, vae } : null;
 }
 
-export function buildUpscalePrompt(ref: ImageRef, models: { unet: string; vae: string }, shortSide = 2160, prefix = 'studio'): ApiPrompt {
+/** SeedVR2 7B sharp upscale of an existing output (same wiring as "Krea2 Max Res + SeedVR2 4K"). */
+export function buildUpscalePrompt(ref: ImageRef, models: { unet: string; vae: string }, shortSide = 2160, prefix = 'studio', colorCorrection: ColorCorrection = 'lab'): ApiPrompt {
   const annotated = `${ref.subfolder ? `${ref.subfolder}/` : ''}${ref.filename} [${ref.type}]`;
   return {
     load: { class_type: 'LoadImage', inputs: { image: annotated }, _meta: { title: 'Source' } },
@@ -215,7 +296,59 @@ export function buildUpscalePrompt(ref: ImageRef, models: { unet: string; vae: s
       inputs: { model: ['unet', 0], positive: ['cond', 0], negative: ['cond', 1], latent_image: ['enc', 0], seed: 42, steps: 1, cfg: 1, sampler_name: 'euler', scheduler: 'simple', denoise: 1 },
     },
     dec: { class_type: 'VAEDecodeTiled', inputs: { samples: ['sampler', 0], vae: ['vae', 0], tile_size: 512, overlap: 128, temporal_size: 64, temporal_overlap: 8 } },
-    post: { class_type: 'SeedVR2PostProcessing', inputs: { images: ['dec', 0], original_resized_images: ['resize', 0], color_correction_method: 'lab' } },
+    post: { class_type: 'SeedVR2PostProcessing', inputs: { images: ['dec', 0], original_resized_images: ['resize', 0], color_correction_method: colorCorrection } },
     save: { class_type: 'SaveImage', inputs: { images: ['post', 0], filename_prefix: `${prefix}/${today()}/UPSCALE` } },
   };
+}
+
+/** Pick Kandinsky ImageSR 2.0 transformer + FLUX.1 VAE from installed files, or null if missing. */
+export function pickKandinskySR(srModels: string[], vaes: string[]): { model: string; vae: string } | null {
+  const model = srModels.find((n) => /int8_convrot/i.test(n)) ?? srModels[0];
+  const vae = vaes.find((n) => /^ae\.safetensors$/i.test(n)) ?? vaes.find((n) => /(^|[\\/])ae\.safetensors$/i.test(n));
+  return model && vae ? { model, vae } : null;
+}
+
+/** Kandinsky ImageSR 2.0 upscale/sharpen of an existing canvas image (2x / 4x + optional downsize). */
+export function buildKandinskyUpscalePrompt(
+  ref: ImageRef,
+  models: { model: string; vae: string },
+  opts: { scale?: '2x' | '4x'; creativity?: number; downsizeEnabled?: boolean; downsizeMp?: number; sourceMp?: number } = {},
+  prefix = 'studio',
+): ApiPrompt {
+  const annotated = `${ref.subfolder ? `${ref.subfolder}/` : ''}${ref.filename} [${ref.type}]`;
+  const scale = opts.scale ?? '4x';
+  const creativity = opts.creativity ?? 6;
+  const downsizeOn = !!opts.downsizeEnabled;
+  const downsizeMp = opts.downsizeMp ?? 4;
+  const capMp = kandinskyInputCapMp(scale, downsizeOn, downsizeMp);
+  const g: ApiPrompt = {
+    load: { class_type: 'LoadImage', inputs: { image: annotated }, _meta: { title: 'Source' } },
+  };
+  let srcImg: [string, number] = ['load', 0];
+  if (opts.sourceMp && opts.sourceMp > capMp * 1.05) {
+    g.sr_pre = {
+      class_type: 'ImageScaleToTotalPixels',
+      inputs: { image: srcImg, upscale_method: 'lanczos', megapixels: capMp, resolution_steps: 16 },
+      _meta: { title: `Pre-scale for SR (${capMp} MP)` },
+    };
+    srcImg = ['sr_pre', 0];
+  }
+  g.sr_model = { class_type: 'KandinskyImageSRLoader', inputs: { model: models.model }, _meta: { title: 'Kandinsky ImageSR 2.0' } };
+  g.sr_vae = { class_type: 'VAELoader', inputs: { vae_name: models.vae }, _meta: { title: 'FLUX.1 VAE' } };
+  g.sr_upscale = {
+    class_type: 'KandinskyImageSRUpscale',
+    inputs: { model: ['sr_model', 0], vae: ['sr_vae', 0], image: srcImg, scale, creativity, tile_batch_size: 1, kernels: 'fast' },
+    _meta: { title: `Kandinsky ImageSR ${scale} (c=${creativity})` },
+  };
+  let cur: [string, number] = ['sr_upscale', 0];
+  if (downsizeOn) {
+    g.sr_down = {
+      class_type: 'ImageScaleToTotalPixels',
+      inputs: { image: cur, upscale_method: 'lanczos', megapixels: downsizeMp, resolution_steps: 16 },
+      _meta: { title: `Downsize (${downsizeMp} MP)` },
+    };
+    cur = ['sr_down', 0];
+  }
+  g.save = { class_type: 'SaveImage', inputs: { images: cur, filename_prefix: `${prefix}/${today()}/KANDINSKY-SR` }, _meta: { title: 'studio:save' } };
+  return g;
 }

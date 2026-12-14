@@ -2,8 +2,10 @@
  * Glue between the stores, the graph builder and the ComfyUI client:
  * queues runs, tracks every job through WebSocket events, and files finished images into history.
  */
+import { create } from 'zustand';
+import { persist } from 'zustand/middleware';
 import type { ApiPrompt, GenerationRequest, ImageRef, ProfileId, WsMessage } from '@/types/comfy';
-import { buildPrompt, buildUpscalePrompt, pickSeedVR2, profileBadge } from '@/lib/pipelines';
+import { buildKandinskyUpscalePrompt, buildPrompt, buildUpscalePrompt, pickKandinskySR, pickSeedVR2, profileBadge, type ColorCorrection } from '@/lib/pipelines';
 import { useRuntime, useStudio, type JobState } from '@/store/studio';
 import { comboOptions, comfy, ComfyPromptError } from './comfyClient';
 import { exifInputs, useExif } from './exif';
@@ -187,7 +189,7 @@ function finish(promptId: string, status: 'done' | 'error' | 'interrupted', erro
     promptId,
     images: meta.images,
     profile: req.profile,
-    badge: meta.kind === 'upscale' ? 'UPSCALE' : profileBadge(req),
+    badge: meta.kind === 'upscale' ? (meta.prompt.sr_upscale ? 'KANDINSKY-SR' : 'UPSCALE') : profileBadge(req),
     createdAt: Date.now(),
     durationMs: job.startedAt ? Date.now() - job.startedAt : 0,
     timings: stageTimings(job.stages ?? [], Date.now()),
@@ -261,6 +263,11 @@ export async function generate(count = 1, mode?: 'denoise'): Promise<void> {
       request.sampling.seed = seed;
       const { prompt, issues } = buildPrompt(request, seed);
       if (issues.length) throw new Error(`Graph invalid: ${issues.map((x) => `${x.node}.${x.input ?? ''} ${x.message}`).join('; ')}`);
+      const info = useRuntime.getState().objectInfo;
+      if (info) {
+        const missing = [...new Set(Object.values(prompt).map((n) => n.class_type).filter((cls) => !(cls in info)))];
+        if (missing.length) throw new Error(`Missing ComfyUI node${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}. Install the required custom node pack or disable that stage in Settings.`);
+      }
       if (request.sampling.seedMode === 'random') useStudio.getState().updateSampling({ seed }, first.profile);
       await enqueue(prompt, request, 'generate');
     }
@@ -269,13 +276,113 @@ export async function generate(count = 1, mode?: 'denoise'): Promise<void> {
   }
 }
 
-export async function upscale(ref: ImageRef, request: GenerationRequest | null) {
+/** Queue a batch of imported `.txt` prompts using the active studio engine and settings (`runsPerPrompt` runs each). */
+export async function generateBatch(prompts: string[], runsPerPrompt = 1): Promise<number> {
+  const clean = prompts.map((p) => p.trim()).filter(Boolean);
+  if (!clean.length) return 0;
+  const runs = Math.max(1, Math.min(32, Math.round(runsPerPrompt)));
+  const rt = useRuntime.getState();
+  rt.set({ followLive: true });
+  let queued = 0;
+  try {
+    const first = useStudio.getState().buildRequest();
+    const info = rt.objectInfo;
+    for (const positive of clean) {
+      for (let i = 0; i < runs; i++) {
+        const seed = nextSeed(first.profile);
+        const request = useStudio.getState().buildRequest();
+        request.positive = positive;
+        request.sampling.seed = seed;
+        const { prompt, issues } = buildPrompt(request, seed);
+        if (issues.length) throw new Error(`Graph invalid: ${issues.map((x) => `${x.node}.${x.input ?? ''} ${x.message}`).join('; ')}`);
+        if (info) {
+          const missing = [...new Set(Object.values(prompt).map((n) => n.class_type).filter((cls) => !(cls in info)))];
+          if (missing.length) throw new Error(`Missing ComfyUI node${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}. Install the required custom node pack or disable that stage in Settings.`);
+        }
+        if (request.sampling.seedMode === 'random') useStudio.getState().updateSampling({ seed }, first.profile);
+        await enqueue(prompt, request, 'generate');
+        queued++;
+      }
+    }
+    rt.notify('info', `Queued ${clean.length} prompt${clean.length === 1 ? '' : 's'}${runs > 1 ? ` × ${runs} (${queued} runs)` : ''}`);
+  } catch (e) {
+    rt.notify('error', e instanceof ComfyPromptError ? e.message : (e as Error).message);
+  }
+  return queued;
+}
+
+export type UpscaleEngine = 'seedvr2' | 'kandinsky';
+
+export interface UpscalePrefs {
+  engine: UpscaleEngine;
+  /** SeedVR2: output short side in px (the long side keeps the aspect) */
+  shortSide: number;
+  colorCorrection: ColorCorrection;
+  /** Kandinsky ImageSR 2.0 */
+  kandinskyScale: '2x' | '4x';
+  kandinskyCreativity: number;
+  kandinskyDownsize: boolean;
+  kandinskyDownsizeMp: number;
+}
+// what the Upscale button always did before these options existed
+export const UPSCALE_DEFAULTS: UpscalePrefs = {
+  engine: 'kandinsky',
+  shortSide: 2160,
+  colorCorrection: 'lab',
+  kandinskyScale: '4x',
+  kandinskyCreativity: 6,
+  kandinskyDownsize: false,
+  kandinskyDownsizeMp: 4,
+};
+export const useUpscale = create<UpscalePrefs>()(
+  persist(() => UPSCALE_DEFAULTS, {
+    name: 'comfy-studio-upscale',
+    version: 2,
+    migrate: (persisted) => ({ ...UPSCALE_DEFAULTS, ...(persisted as Partial<UpscalePrefs>) }),
+  }),
+);
+
+export async function upscale(ref: ImageRef, request: GenerationRequest | null, engineOverride?: UpscaleEngine) {
   try {
     const info = useRuntime.getState().objectInfo;
+    const prefs = useUpscale.getState();
+    const engine = engineOverride ?? prefs.engine;
+    const prefix = request?.filenamePrefix || 'studio';
+    if (engine === 'kandinsky') {
+      const models =
+        info && 'KandinskyImageSRUpscale' in info
+          ? pickKandinskySR(comboOptions(info, 'KandinskyImageSRLoader', 'model'), comboOptions(info, 'VAELoader', 'vae_name'))
+          : null;
+      if (!models) throw new Error('Kandinsky SR needs ComfyUI-KandinskySR, kandinsky_image_sr_2.0 in diffusion_models/kandinsky-sr/, and ae.safetensors in vae/.');
+      const sourceMp = request?.sampling ? (request.sampling.width * request.sampling.height) / 1048576 : undefined;
+      await enqueue(
+        buildKandinskyUpscalePrompt(
+          ref,
+          models,
+          {
+            scale: prefs.kandinskyScale,
+            creativity: prefs.kandinskyCreativity,
+            downsizeEnabled: prefs.kandinskyDownsize,
+            downsizeMp: prefs.kandinskyDownsizeMp,
+            sourceMp,
+          },
+          prefix,
+        ),
+        request,
+        'upscale',
+      );
+      useRuntime
+        .getState()
+        .notify(
+          'info',
+          `Queued Kandinsky ImageSR ${prefs.kandinskyScale} (creativity ${prefs.kandinskyCreativity}${prefs.kandinskyDownsize ? ` → ${prefs.kandinskyDownsizeMp} MP` : ''})`,
+        );
+      return;
+    }
     const models = info && 'SeedVR2Conditioning' in info ? pickSeedVR2(comboOptions(info, 'UNETLoader', 'unet_name'), comboOptions(info, 'VAELoader', 'vae_name')) : null;
     if (!models) throw new Error('Upscale needs a ComfyUI with the core SeedVR2 nodes, plus a SeedVR2 model in diffusion_models and its VAE in vae.');
-    await enqueue(buildUpscalePrompt(ref, models, 2160, request?.filenamePrefix || 'studio'), request, 'upscale');
-    useRuntime.getState().notify('info', 'Queued SeedVR2 upscale (short side 2160)');
+    await enqueue(buildUpscalePrompt(ref, models, prefs.shortSide, prefix, prefs.colorCorrection), request, 'upscale');
+    useRuntime.getState().notify('info', `Queued SeedVR2 upscale (short side ${prefs.shortSide}, ${prefs.colorCorrection} colour)`);
   } catch (e) {
     useRuntime.getState().notify('error', (e as Error).message);
   }

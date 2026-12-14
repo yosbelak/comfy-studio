@@ -22,19 +22,40 @@ function when(ms: number) {
 function GenInfo({ result }: { result: GenerationResult }) {
   const { request: r, badge } = result;
   const s = r.sampling;
-  const upscale = badge === 'UPSCALE';
+  const upscale = badge === 'UPSCALE' || badge === 'KANDINSKY-SR';
   // library entries from the removed MOSS / Standard engines have neither, so they show no model
   const model = r.profile === 'krea2' ? r.krea2.unet : r.profile === 'h3' ? r.h3?.unet : undefined;
   const speedLora = r.profile === 'krea2' && r.krea2.variant === 'turbo' && r.krea2.turboLora ? { name: r.krea2.turboLora, w: r.krea2.turboLoraStrength } : null;
-  const loras = [...(speedLora ? [speedLora] : []), ...(r.loras ?? []).filter((l) => l.enabled && l.name).map((l) => ({ name: l.name, w: l.strengthModel }))];
+  const loras = [
+    ...(speedLora ? [speedLora] : []),
+    ...(r.loras ?? []).filter((l) => l.enabled && l.name).map((l) => ({ name: l.name, w: l.strengthModel })),
+    ...(r.refineLoras ?? []).filter((l) => l.enabled && l.name).map((l) => ({ name: l.name, w: l.strengthModel })),
+  ];
+  const upscaleSide = result.apiPrompt?.resize?.inputs?.['resize_type.shorter_size'];
+  const upscaleColor = result.apiPrompt?.post?.inputs?.color_correction_method;
+  const kandinskyScale = result.apiPrompt?.sr_upscale?.inputs?.scale;
+  const kandinskyCreat = result.apiPrompt?.sr_upscale?.inputs?.creativity;
+  const kandinskyDown = result.apiPrompt?.sr_down?.inputs?.megapixels;
+  const srSummary =
+    r.profile === 'h3' && r.h3?.kandinskySr
+      ? `Kandinsky ${r.h3.srScale ?? '2x'} · c=${r.h3.srCreativity ?? 6}${(r.h3.downsizeEnabled ?? true) ? ` → ${r.h3.downsizeMp ?? 4} MP` : ''}`
+      : null;
   const rows: [string, ReactNode][] = upscale
-    ? [['Model', 'SeedVR2 · short side 2160']]
+    ? [
+        [
+          'Model',
+          badge === 'KANDINSKY-SR'
+            ? `Kandinsky SR 2.0 · ${kandinskyScale ?? '4x'} · c=${kandinskyCreat ?? 6}${kandinskyDown ? ` → ${kandinskyDown} MP` : ''}`
+            : `SeedVR2 · short side ${upscaleSide ?? 2160}${upscaleColor ? ` · ${upscaleColor}` : ''}`,
+        ],
+      ]
     : [
         ['Model', fileLabel(model || '—')],
         ['Size', `${s.width}×${s.height}${result.images.length > 1 ? ` · ${result.images.length} images` : ''}`],
         ['Seed', s.seed],
         ['Sampling', `${s.steps} steps · cfg ${s.cfg} · ${s.sampler}/${s.scheduler}`],
-        ...(loras.length ? [['LoRAs', loras.map((l) => <div key={l.name} className="truncate">{fileLabel(l.name)} <span className="text-ink-500">×{l.w}</span></div>)] as [string, ReactNode]] : []),
+        ...(srSummary ? [['SR', srSummary] as [string, ReactNode]] : []),
+        ...(loras.length ? [['LoRAs', loras.map((l, idx) => <div key={`${l.name}-${idx}`} className="truncate">{fileLabel(l.name)} <span className="text-ink-500">×{l.w}</span></div>)] as [string, ReactNode]] : []),
       ];
   return (
     <div className="space-y-2 text-[11.5px] text-ink-200">

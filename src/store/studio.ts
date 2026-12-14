@@ -21,7 +21,16 @@ import type { Stage } from '@/lib/stages';
 
 /** Krea 2 refine over the H3 render, off by default; denoise and steps from the H3 Image + Krea2 workflows. */
 const REFINE = { refine: false, refineDenoise: 0.5, refineSteps: 4, refineScale: 1 };
-const H3_DEFAULT: H3Settings = { ...DEFAULT_MODELS.h3, ...REFINE };
+const H3_KANDINSKY_DEFAULT = {
+  kandinskySr: false,
+  srModel: DEFAULT_MODELS.kandinsky.srModel,
+  srVae: DEFAULT_MODELS.kandinsky.srVae,
+  srScale: '2x' as const,
+  srCreativity: 6,
+  downsizeEnabled: true,
+  downsizeMp: 4,
+};
+const H3_DEFAULT: H3Settings = { ...DEFAULT_MODELS.h3, ...REFINE, ...H3_KANDINSKY_DEFAULT };
 
 const samplingDefaults: Record<ProfileId, SamplingParams> = {
   krea2: { seed: 0, seedMode: 'random', steps: 8, cfg: 1, shift: 0, sampler: 'er_sde', scheduler: 'simple', width: 1536, height: 2736, batch: 1, kitchenAttention: true },
@@ -172,7 +181,11 @@ export const useStudio = create<StudioState>()(
                 positive: r.request.positive,
                 negative: r.request.negative,
                 sampling: { ...s.sampling, [r.request.profile]: { ...r.request.sampling, seedMode: 'fixed' } },
-                loras: { ...s.loras, [r.request.profile]: r.request.loras },
+                loras: {
+                  ...s.loras,
+                  [r.request.profile]: r.request.loras,
+                  ...(r.request.refineLoras ? { krea2: r.request.refineLoras } : {}),
+                },
                 // merged: entries made before an engine (or a field) existed don't carry its settings
                 krea2: { ...s.krea2, ...r.request.krea2 },
                 h3: { ...s.h3, ...r.request.h3 },
@@ -190,6 +203,7 @@ export const useStudio = create<StudioState>()(
           const unets = opts('UNETLoader', 'unet_name');
           const clips = opts('CLIPLoader', 'clip_name');
           const vaes = opts('VAELoader', 'vae_name');
+          const srModels = opts('KandinskyImageSRLoader', 'model');
           const pick = (cur: string, list: string[], prefer: (x: string) => boolean) => (list.includes(cur) ? cur : (list.find(prefer) ?? cur));
           return {
             krea2: {
@@ -203,6 +217,8 @@ export const useStudio = create<StudioState>()(
               unet: pick(s.h3.unet, unets, (x) => /^h3[\\/].*image/i.test(x)),
               textEncoder: pick(s.h3.textEncoder, clips, (x) => /qwen3vl_32b_minimax_h3/i.test(x)),
               vae: pick(s.h3.vae, vaes, (x) => /h3.?image.*vae/i.test(x)),
+              srModel: pick(s.h3.srModel ?? H3_KANDINSKY_DEFAULT.srModel, srModels, (x) => /int8_convrot|kandinsky_image_sr/i.test(x)),
+              srVae: pick(s.h3.srVae ?? H3_KANDINSKY_DEFAULT.srVae, vaes, (x) => /^ae\.safetensors$/i.test(x)),
             },
           };
         }),
@@ -227,9 +243,8 @@ export const useStudio = create<StudioState>()(
     }),
     {
       name: 'comfy-studio',
-      // v2 swapped MOSS-Image for H3 Image, v3 gave H3 the Krea 2 refine, v4 brought MOSS back (with refine),
-      // v7 dropped MOSS and Standard for good
-      version: 7,
+      // v7 dropped MOSS/Standard, v9 added Kandinsky SR on H3, v10 removed Realism Pro (back to Krea 2 + H3)
+      version: 10,
       migrate: (persisted, from) => {
         const p = persisted as Record<string, any>;
         // v6: 4 MP became the default target size; the old Krea 2 default size moves up with it
@@ -263,6 +278,18 @@ export const useStudio = create<StudioState>()(
           }
           if (gone.includes(p.profile)) p.profile = 'krea2';
           p.userPresets = (p.userPresets ?? []).filter((u: Preset) => !gone.includes(u.profile));
+        }
+        // v9: optional Kandinsky ImageSR 2.0 pass on H3 / H3->Krea2
+        if (from < 9) {
+          p.h3 = { ...H3_DEFAULT, ...p.h3 };
+        }
+        // v10: Realism Pro removed; keep Krea 2 and H3 Image (with Kandinsky SR 2.0)
+        if (from < 10) {
+          delete p.realism;
+          delete p.sampling?.realism;
+          delete p.loras?.realism;
+          if (p.profile === 'realism') p.profile = 'h3';
+          p.userPresets = (p.userPresets ?? []).filter((u: Preset) => (u.profile as string) !== 'realism');
         }
         return p as StudioState;
       },

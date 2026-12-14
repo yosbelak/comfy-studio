@@ -170,7 +170,7 @@ function LoraRow({ slot, index, target, inRefine }: { slot: LoraSlot; index: num
   const all = useCombo('LoraLoader', 'lora_name');
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: slot.id });
   // the refine panel lists every LoRA: user folders (NEW\, KR2\ ...) don't always say "krea"
-  const filter = inRefine ? undefined : profile === 'krea2' ? isKrea2File : isH3File;
+  const filter = inRefine ? undefined : profile === 'h3' ? isH3File : isKrea2File;
   const accent = PROFILE_META[profile].color;
 
   return (

@@ -1,13 +1,15 @@
+import * as Popover from '@radix-ui/react-popover';
 import { ArrowUpRight, Braces, Check, ChevronDown, Columns2, Download, Maximize, ScanSearch, Undo2, Wand2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { cn } from '@/lib/cn';
+import type { ColorCorrection } from '@/lib/pipelines';
 import { fmtDuration } from '@/lib/text';
 import { comfy } from '@/services/comfyClient';
-import { upscale } from '@/services/generation';
+import { upscale, useUpscale, type UpscaleEngine } from '@/services/generation';
 import { useRuntime, useStudio, type JobState } from '@/store/studio';
 import type { GenerationResult } from '@/types/comfy';
 import { badgeColor } from './hooks';
-import { Button, IconButton } from './ui/primitives';
+import { Button, FieldLabel, IconButton, Segmented, SliderField, Toggle } from './ui/primitives';
 import { copyText } from '@/lib/browser';
 import { pickForDenoise } from './DenoisePanel';
 import { Thumb } from './Thumb';
@@ -413,9 +415,7 @@ function ExportDock({ result, compare, onDenoise }: { result: GenerationResult; 
       <Button size="sm" variant="ghost" onClick={download}>
         <Download className="size-3.5" /> <span className="max-2xl:sr-only">PNG</span>
       </Button>
-      <Button size="sm" variant="ghost" onClick={() => upscale(img, result.request)} disabled={result.badge === 'UPSCALE'}>
-        <ArrowUpRight className="size-3.5" /> <span className="max-2xl:sr-only">Upscale</span>
-      </Button>
+      <UpscaleMenu result={result} />
       <Button size="sm" variant="ghost" onClick={() => (void pickForDenoise(img, result), onDenoise())} title="Open it in the Denoise tool (Krea 2)">
         <Wand2 className="size-3.5" /> <span className="max-2xl:sr-only">Denoise</span>
       </Button>
@@ -434,6 +434,132 @@ function ExportDock({ result, compare, onDenoise }: { result: GenerationResult; 
           <Columns2 className="size-3.5" />
         </IconButton>
       )}
+    </div>
+  );
+}
+
+/** One-click upscale button + compact settings popover (Kandinsky ImageSR 2.0 or SeedVR2 7B). */
+function UpscaleMenu({ result }: { result: GenerationResult }) {
+  const u = useUpscale();
+  const set = useUpscale.setState;
+  const img = result.images[0];
+  const isUpscaled = result.badge === 'UPSCALE' || result.badge === 'KANDINSKY-SR';
+  const label = u.engine === 'kandinsky' ? `SR ${u.kandinskyScale}` : 'SeedVR2';
+  return (
+    <div className="inline-flex items-center">
+      <Button
+        size="sm"
+        variant="ghost"
+        className="rounded-r-none pr-1.5"
+        onClick={() => void upscale(img, result.request)}
+        disabled={isUpscaled}
+        title={
+          u.engine === 'kandinsky'
+            ? `Kandinsky ImageSR 2.0 · ${u.kandinskyScale} · creativity ${u.kandinskyCreativity}`
+            : `SeedVR2 7B · short side ${u.shortSide} · ${u.colorCorrection}`
+        }
+      >
+        <ArrowUpRight className="size-3.5" /> <span className="max-2xl:sr-only">{label}</span>
+      </Button>
+      <Popover.Root>
+        <Popover.Trigger asChild>
+          <button
+            aria-label="Upscale options"
+            title="Upscale options (Kandinsky SR 2.0 / SeedVR2)"
+            disabled={isUpscaled}
+            className="inline-flex h-7 w-5 items-center justify-center rounded-r-md text-ink-400 transition-colors hover:bg-ink-800 hover:text-ink-100 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40 pointer-coarse:h-9 pointer-coarse:w-7"
+          >
+            <ChevronDown className="size-3" />
+          </button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content side="top" align="center" sideOffset={8} collisionPadding={12} className="glass z-50 w-72 space-y-3 rounded-xl p-3 shadow-2xl">
+            <div>
+              <FieldLabel>Upscaler</FieldLabel>
+              <Segmented<UpscaleEngine>
+                className="w-full"
+                size="sm"
+                value={u.engine}
+                onChange={(engine) => set({ engine })}
+                options={[
+                  { value: 'kandinsky', label: 'Kandinsky SR 2.0' },
+                  { value: 'seedvr2', label: 'SeedVR2 7B' },
+                ]}
+              />
+            </div>
+            {u.engine === 'kandinsky' ? (
+              <>
+                <div>
+                  <FieldLabel>Scale</FieldLabel>
+                  <Segmented<'2x' | '4x'>
+                    className="w-full"
+                    size="sm"
+                    value={u.kandinskyScale}
+                    onChange={(kandinskyScale) => set({ kandinskyScale })}
+                    options={[
+                      { value: '2x', label: '2x' },
+                      { value: '4x', label: '4x (Beast)' },
+                    ]}
+                  />
+                </div>
+                <SliderField
+                  label="Creativity"
+                  hint="6–8 crisp"
+                  value={u.kandinskyCreativity}
+                  onChange={(v) => set({ kandinskyCreativity: Math.round(v) })}
+                  min={0}
+                  max={8}
+                  step={1}
+                  accent="var(--color-sr)"
+                />
+                <Toggle checked={u.kandinskyDownsize} onChange={(kandinskyDownsize) => set({ kandinskyDownsize })} label="Downsize after SR" />
+                {u.kandinskyDownsize && (
+                  <SliderField
+                    label="Target size"
+                    value={u.kandinskyDownsizeMp}
+                    onChange={(kandinskyDownsizeMp) => set({ kandinskyDownsizeMp })}
+                    min={1}
+                    max={16}
+                    step={0.5}
+                    format={(v) => `${v} MP`}
+                    accent="var(--color-sr)"
+                  />
+                )}
+              </>
+            ) : (
+              <>
+                <SliderField
+                  label="Short side"
+                  value={u.shortSide}
+                  onChange={(v) => set({ shortSide: Math.round(v / 16) * 16 })}
+                  min={1024}
+                  max={4096}
+                  step={16}
+                  format={(v) => `${v} px`}
+                />
+                <div>
+                  <FieldLabel>Colour match</FieldLabel>
+                  <Segmented<ColorCorrection>
+                    className="w-full"
+                    size="sm"
+                    value={u.colorCorrection}
+                    onChange={(colorCorrection) => set({ colorCorrection })}
+                    options={[
+                      { value: 'lab', label: 'LAB' },
+                      { value: 'wavelet', label: 'Wavelet' },
+                      { value: 'adain', label: 'AdaIN' },
+                      { value: 'none', label: 'Off' },
+                    ]}
+                  />
+                </div>
+              </>
+            )}
+            <Button size="sm" variant="primary" className="w-full" onClick={() => void upscale(img, result.request)}>
+              <ArrowUpRight className="size-3.5" /> Run {u.engine === 'kandinsky' ? `Kandinsky ${u.kandinskyScale}` : 'SeedVR2'}
+            </Button>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
     </div>
   );
 }

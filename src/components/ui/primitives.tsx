@@ -8,8 +8,22 @@ import { cn } from '@/lib/cn';
 
 // ----------------------------------------------------------------- layout
 
-/** Collapsible settings group: quiet title row, content below. */
-export function Section({ title, right, children, className, defaultOpen = true }: { title: ReactNode; right?: ReactNode; children: ReactNode; className?: string; defaultOpen?: boolean }) {
+/** Collapsible settings group: quiet title row, optional summary (shown even when collapsed), content below. */
+export function Section({
+  title,
+  right,
+  summary,
+  children,
+  className,
+  defaultOpen = true,
+}: {
+  title: ReactNode;
+  right?: ReactNode;
+  summary?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  defaultOpen?: boolean;
+}) {
   const [open, setOpen] = useState(defaultOpen);
   return (
     <section className={cn('border-b border-ink-800/80 px-4 py-3', className)}>
@@ -20,9 +34,9 @@ export function Section({ title, right, children, className, defaultOpen = true 
           className="flex min-w-0 items-center gap-1.5 rounded text-[12.5px] font-medium text-ink-200 hover:text-ink-100 focus-visible:outline-2 focus-visible:outline-accent"
         >
           <ChevronDown className={cn('size-3.5 shrink-0 text-ink-500 transition-transform', !open && '-rotate-90')} />
-          <h3 className="flex min-w-0 items-center gap-2">{title}</h3>
+          <h3 className="flex min-w-0 items-center gap-2 truncate">{title}</h3>
         </button>
-        {open && right}
+        {open ? (right ?? summary) : summary}
       </div>
       {open && children}
     </section>
@@ -141,6 +155,7 @@ export function NumberInput({
   min?: number;
   max?: number;
   step?: number;
+  disabled?: boolean;
   className?: string;
   'aria-label'?: string;
 }) {
@@ -167,7 +182,7 @@ export function NumberInput({
         }
       }}
       className={cn(
-        'h-7 w-full rounded-md border border-ink-700 bg-ink-900 px-2 font-mono text-[12px] text-ink-100 outline-none focus:border-ink-500 pointer-coarse:h-9',
+        'h-7 w-full rounded-md border border-ink-700 bg-ink-900 px-2 font-mono text-[12px] text-ink-100 outline-none focus:border-ink-500 disabled:opacity-50 pointer-coarse:h-9',
         className,
       )}
     />
@@ -205,7 +220,7 @@ export function SliderField({
         <span className="text-[12px] text-ink-300">
           {label} {hint && <span className="text-ink-500">· {hint}</span>}
         </span>
-        <NumberInput value={value} onChange={onChange} min={min} max={max} step={step} className="h-6 w-16 text-right" aria-label={String(label)} />
+        <NumberInput value={value} onChange={onChange} min={min} max={max} step={step} disabled={disabled} className="h-6 w-16 text-right" aria-label={String(label)} />
       </div>
       <RSlider.Root
         disabled={disabled}

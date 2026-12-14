@@ -257,6 +257,14 @@ export interface H3Settings extends RefineSettings {
   unet: string;
   textEncoder: string;
   vae: string;
+  /** Optional Kandinsky ImageSR 2.0 sharpening/upscale pass after H3 (or after H3 -> Krea 2 refine). */
+  kandinskySr?: boolean;
+  srModel?: string;
+  srVae?: string;
+  srScale?: '2x' | '4x';
+  srCreativity?: number;
+  downsizeEnabled?: boolean;
+  downsizeMp?: number;
 }
 
 export interface SamplingParams {

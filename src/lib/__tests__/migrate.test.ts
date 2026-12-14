@@ -32,6 +32,7 @@ describe('v7 migration', () => {
     expect(s.standard).toBeUndefined();
     expect(Object.keys(s.sampling).sort()).toEqual(['h3', 'krea2']);
     expect(Object.keys(s.loras).sort()).toEqual(['h3', 'krea2']);
+    expect(s.realism).toBeUndefined();
     expect(s.userPresets.map((p: { id: string }) => p.id)).toEqual(['u2']);
   });
 });

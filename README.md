@@ -16,7 +16,7 @@
 
 ## Features
 
-- **Two engines:** Krea 2 (RAW and Turbo) and MiniMax H3 Image at 4 MP, with an optional Krea 2 refine pass.
+- **Two engines:** Krea 2 (RAW and Turbo) and MiniMax H3 Image at 4 MP (with optional Krea 2 refine and Kandinsky ImageSR 2.0).
 - **LoRA stack** of any length: drag to reorder, bypass, set model and CLIP strength.
 - **Live previews** while it samples, with step progress, ETA and per-step timings saved with each image.
 - **Canvas:** zoom, pan, A/B split compare, PNG download, SeedVR2 upscale, copy the JSON metadata.
@@ -45,11 +45,11 @@ Pick one. All three are the same app.
 | **Windows desktop app** | Run `Comfy-Studio_<version>_x64-setup.exe` from [Releases](https://github.com/yosbelak/comfy-studio/releases/latest) (about 1.5 MB). It connects to your ComfyUI, can start ComfyUI from its folder, or can set up its own private engine. |
 | **Phone or tablet** | With the node installed, open `/studio/` on the device and use **Add to Home Screen** (see [Home-screen app](#home-screen-app-phones-tablets-pc)). |
 
-Which models each feature needs is listed in [package/README.md](package/README.md#what-each-feature-needs).
+Full model, node, hardware, and build requirements are listed in [REQUIREMENTS.md](REQUIREMENTS.md) and [package/README.md](package/README.md#what-each-feature-needs).
 
 ## Built with
 
-React 19 + Vite + TypeScript, Tailwind v4, Radix primitives, Zustand (persisted), dnd-kit. Desktop: Rust + Tauri 2. The studio builds ComfyUI API prompts in code and only uses core ComfyUI nodes.
+React 19 + Vite + TypeScript, Tailwind v4, Radix primitives, Zustand (persisted), dnd-kit. Desktop: Rust + Tauri 2. The studio builds ComfyUI API prompts in code using core ComfyUI nodes, with optional integrations for `ComfyUI-KandinskySR`, `ComfyUI-DSLRExif`, and LM Studio.
 
 ## Run
 
