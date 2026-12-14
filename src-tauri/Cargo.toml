@@ -1,6 +1,6 @@
 [package]
 name = "comfy-studio"
-version = "1.0.1"
+version = "1.1.0"
 description = "Comfy Studio desktop app for ComfyUI"
 edition = "2021"
 
