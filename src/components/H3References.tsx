@@ -188,11 +188,6 @@ export function H3ReferencesPanel() {
             </Button>
           )}
         </div>
-
-        <p className="text-[11px] leading-snug text-ink-500">
-          Refer to active photos in your prompt as <code className="font-mono text-ink-300">&lt;Picture 1&gt;</code>,{' '}
-          <code className="font-mono text-ink-300">&lt;Picture 2&gt;</code>… Click a tag to insert it. Anchored natively via H3 VAE + Qwen3-VL (no LoRA).
-        </p>
       </div>
     </Section>
   );
