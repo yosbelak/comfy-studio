@@ -214,7 +214,7 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
   };
 
   return (
-    <Section title="Describe image" className="border-b-0">
+    <Section title="Interrogate image" className="border-b-0">
       <div className="space-y-3">
         <button
           onClick={() => file.current?.click()}

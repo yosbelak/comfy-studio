@@ -43,24 +43,6 @@ export function Section({
   );
 }
 
-/** Collapsed-by-default group for the controls most people never touch. */
-export function Disclosure({ label, children, defaultOpen = false }: { label: ReactNode; children: ReactNode; defaultOpen?: boolean }) {
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <div>
-      <button
-        onClick={() => setOpen((o) => !o)}
-        aria-expanded={open}
-        className="flex items-center gap-1.5 rounded text-[12px] text-ink-400 hover:text-ink-200 focus-visible:outline-2 focus-visible:outline-accent"
-      >
-        <ChevronDown className={cn('size-3.5 shrink-0 transition-transform', !open && '-rotate-90')} />
-        {label}
-      </button>
-      {open && <div className="mt-2.5 space-y-3">{children}</div>}
-    </div>
-  );
-}
-
 export function FieldLabel({ children, hint }: { children: ReactNode; hint?: ReactNode }) {
   return (
     <div className="mb-1 flex items-baseline justify-between text-[12px] text-ink-300">

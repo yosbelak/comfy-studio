@@ -9,7 +9,7 @@ import { ASPECTS, SCREENS, dimsForAspect, estimateTokens, matchAspect, screenSiz
 import { useStudio } from '@/store/studio';
 import type { GenerationRequest, LoraSlot, ProfileId, SeedMode } from '@/types/comfy';
 import { PROFILE_META, isH3File, isKrea2File, useCombo } from './hooks';
-import { Button, Disclosure, FieldLabel, IconButton, ModelPicker, NumberInput, Section, Segmented, SliderField, Toggle } from './ui/primitives';
+import { Button, FieldLabel, IconButton, ModelPicker, NumberInput, Section, Segmented, SliderField, Toggle } from './ui/primitives';
 
 // ------------------------------------------------------------------ prompts
 
@@ -202,7 +202,6 @@ export function LoraStack({ inRefine = false, note }: { inRefine?: boolean; note
           {count}
         </span>
       }
-      defaultOpen={loras.length > 0}
       right={add}
     >
       {body}
@@ -266,7 +265,7 @@ export function SamplingPanel() {
   const accent = PROFILE_META[profile].color;
 
   return (
-    <Section title="Sampling" defaultOpen={false} className="border-b-0" summary={<span className="font-mono text-[11px] text-ink-500">{s.steps} steps · cfg {s.cfg}</span>}>
+    <Section title="Sampling">
       <div className="space-y-3.5">
         <div>
           <FieldLabel>Seed</FieldLabel>
@@ -341,7 +340,7 @@ export function DimensionsPanel() {
   }, [s.width, s.height]);
 
   return (
-    <Section title="Size" right={<span className="font-mono text-[11px] text-ink-400">{s.width}×{s.height}</span>}>
+    <Section title="Dimensions" right={<span className="font-mono text-[11px] text-ink-400">{((s.width * s.height) / 1048576).toFixed(2)} MP</span>}>
       <div className="space-y-3">
         <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Aspect ratio">
           {ASPECTS.map((a) => (
@@ -360,12 +359,6 @@ export function DimensionsPanel() {
             </button>
           ))}
         </div>
-        <SliderField label="Target size" hint={mp > 16 ? 'keeps ratio · past ~16 MP VRAM may run out' : 'keeps ratio'} value={mp} onChange={onMp} min={0.25} max={60} step={0.25} format={(v) => `${v} MP`} />
-        <label className="flex items-center justify-between text-[12px] text-ink-300">
-          Images per run
-          <NumberInput value={s.batch} onChange={(batch) => update({ batch: Math.max(1, Math.round(batch)) })} min={1} max={8} className="w-14" aria-label="Batch size" />
-        </label>
-        <Disclosure label="Custom size">
         <div>
           <FieldLabel hint="native res · Swap rotates">Fit a screen</FieldLabel>
           <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Screen size">
@@ -397,7 +390,8 @@ export function DimensionsPanel() {
             })}
           </div>
         </div>
-        <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
+        <SliderField label="Target size" hint={mp > 16 ? 'keeps ratio · past ~16 MP VRAM may run out' : 'keeps ratio'} value={mp} onChange={onMp} min={0.25} max={60} step={0.25} format={(v) => `${v} MP`} />
+        <div className="grid grid-cols-[1fr_auto_1fr_auto] items-end gap-2">
           <div>
             <FieldLabel>Width</FieldLabel>
             <NumberInput value={s.width} onChange={(w) => onSide('width', w)} min={256} max={16384} step={16} aria-label="Width" />
@@ -409,12 +403,15 @@ export function DimensionsPanel() {
             <FieldLabel>Height</FieldLabel>
             <NumberInput value={s.height} onChange={(h) => onSide('height', h)} min={256} max={16384} step={16} aria-label="Height" />
           </div>
+          <div>
+            <FieldLabel>Batch</FieldLabel>
+            <NumberInput value={s.batch} onChange={(batch) => update({ batch: Math.max(1, Math.round(batch)) })} min={1} max={8} className="w-12" aria-label="Batch size" />
+          </div>
         </div>
         <label className="flex items-center gap-2 text-[11.5px] text-ink-500">
           <input type="checkbox" checked={linked} onChange={(e) => setLinked(e.target.checked)} className="accent-[var(--color-accent)]" />
-          Keep the target size: a typed side sets the other · sides snap to ×16
+          Keep the target size: the slider rescales the ratio, a typed side sets the other · sides snap to ×16
         </label>
-        </Disclosure>
       </div>
     </Section>
   );

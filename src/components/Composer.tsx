@@ -1,7 +1,6 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import * as Popover from '@radix-ui/react-popover';
-import { ArrowDownToLine, ClipboardPaste, FileText, ImagePlus, Maximize2, Minimize2, Minus, Play, Plus, RotateCcw, Sparkles, Square, Trash2, Upload, X } from 'lucide-react';
-import { forwardRef, useMemo, useRef, useState } from 'react';
+import { ArrowDownToLine, ClipboardPaste, FileText, ImagePlus, Maximize2, Minimize2, Minus, Play, RotateCcw, Sparkles, Square, Trash2, Upload, X } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { cn } from '@/lib/cn';
 import { activeH3References, composePositive } from '@/lib/pipelines';
@@ -40,14 +39,10 @@ const usePromptBatch = create<PromptBatchState>()((set) => ({
   clear: () => set({ file: null, excluded: [] }),
 }));
 
-const menuItem =
-  'flex h-9 w-full items-center gap-2 rounded-md px-2.5 text-left text-[12.5px] text-ink-200 hover:bg-white/8 focus-visible:outline-2 focus-visible:outline-accent';
-
-const Chip = forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean }>(function Chip({ active, className, ...p }, ref) {
+function Chip({ active, className, ...p }: React.ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean }) {
   return (
     <button
       {...p}
-      ref={ref}
       aria-pressed={active}
       className={cn(
         'inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 text-[12px] transition-colors focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40 pointer-coarse:h-9',
@@ -56,7 +51,7 @@ const Chip = forwardRef<HTMLButtonElement, React.ButtonHTMLAttributes<HTMLButton
       )}
     />
   );
-});
+}
 
 /** Prompt + Generate under the canvas: the one place a render starts from. */
 export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; onGenerate?: () => void }) {
@@ -85,7 +80,6 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
   const [count, setCount] = useState(1);
   const [busy, setBusy] = useState(false);
   const [txtOpen, setTxtOpen] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [txtDrag, setTxtDrag] = useState(false);
   const [pasteMode, setPasteMode] = useState(false);
   const [expandedItems, setExpandedItems] = useState<Set<number>>(() => new Set());
@@ -226,9 +220,9 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
             </IconButton>
           </div>
         </div>
-        {showNeg && !negIgnored && (
-          <div className="mx-3.5 border-t border-ink-800 pt-1.5">
-            <PromptBox which="negative" label="Negative prompt" rows={1} bare autoGrow maxHeightPx={110} />
+        {showNeg && (
+          <div className={cn('mx-3.5 border-t border-ink-800 pt-1.5', negIgnored && 'opacity-60')}>
+            <PromptBox which="negative" label={negIgnored ? 'Negative prompt (unused at cfg 1)' : 'Negative prompt'} rows={1} bare autoGrow maxHeightPx={110} />
           </div>
         )}
         {profile === 'h3' && (
@@ -261,27 +255,9 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
               )}
             </Chip>
           )}
-          <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
-            <Popover.Trigger asChild>
-              <Chip active={menuOpen || (showNeg && !negIgnored) || activePrompts.length > 0} aria-label="More prompt options" title="More: negative prompt, prompt list">
-                <Plus className="size-3.5" />
-              </Chip>
-            </Popover.Trigger>
-            <Popover.Portal>
-              <Popover.Content side="top" align="start" sideOffset={8} collisionPadding={8} className="glass z-50 w-60 rounded-xl p-1 shadow-xl">
-                {!negIgnored && (
-                  <button className={menuItem} onClick={() => (setShowNeg((v) => !v), setMenuOpen(false))}>
-                    <Minus className="size-3.5 text-ink-400" /> {showNeg ? 'Hide negative prompt' : 'Negative prompt'}
-                  </button>
-                )}
-                <button className={menuItem} onClick={() => (setTxtOpen(true), setMenuOpen(false))}>
-                  <FileText className="size-3.5 text-ink-400" /> Prompt list (.txt)
-                  {activePrompts.length > 0 && <span className="ml-auto rounded bg-white/15 px-1 py-px font-mono text-[10px] text-ink-100">{activePrompts.length}</span>}
-                </button>
-                {positive && <p className="px-2.5 py-1.5 font-mono text-[11px] text-ink-500">{tokens} tokens{extras > 2 ? ` +${extras} added at submit` : ''}</p>}
-              </Popover.Content>
-            </Popover.Portal>
-          </Popover.Root>
+          <Chip active={showNeg} onClick={() => setShowNeg((v) => !v)} title={negIgnored ? 'Unused at cfg 1 / with zeroed negatives' : undefined}>
+            <Minus className="size-3.5" /> Negative
+          </Chip>
           <Chip
             disabled={!positive.trim()}
             onClick={() => (useExpand.setState({ seed: positive }), onTool('expand'))}
@@ -293,10 +269,22 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
                 : 'Turn this prompt into a full Krea 2 prompt (Expand)'
             }
           >
-            <Sparkles className="size-3.5" /> <span className="max-sm:sr-only">Expand</span>
+            <Sparkles className="size-3.5" /> Expand
           </Chip>
 
           <Dialog.Root open={txtOpen} onOpenChange={setTxtOpen}>
+            <Dialog.Trigger asChild>
+              <Chip
+                active={txtOpen || activePrompts.length > 0}
+                title="Import, paste, or drop a generated .txt prompt list to preview and batch-queue"
+              >
+                <FileText className="size-3.5" />
+                <span>.txt</span>
+                {activePrompts.length > 0 && (
+                  <span className="rounded bg-white/15 px-1 py-px font-mono text-[10px] text-ink-100">{activePrompts.length}</span>
+                )}
+              </Chip>
+            </Dialog.Trigger>
             <Dialog.Portal>
               <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm" />
               <Dialog.Content
@@ -526,18 +514,21 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
             </Dialog.Portal>
           </Dialog.Root>
 
-          <Chip onClick={() => onTool('settings')} title="Open Settings" className="ml-auto max-sm:ml-0">
+          <Chip onClick={() => onTool('settings')} title="Active pipeline — click to open Settings">
             <span className="size-1.5 shrink-0 rounded-full" style={{ background: PROFILE_META[profile].color }} />
-            <span className="font-mono text-[11px]">
-              {pipelineSummary}
-              <span className="max-sm:hidden">
-                {' · '}
-                {width}×{height}
-                {batch > 1 ? ` ×${batch}` : ''}
-              </span>
+            <span className="font-mono text-[11px]">{pipelineSummary}</span>
+          </Chip>
+          <Chip onClick={() => onTool('settings')} title="Size and batch are in Settings → Dimensions">
+            <Maximize2 className="size-3.5" />
+            <span className="font-mono text-[11.5px]">
+              {width}×{height}
+              {batch > 1 ? ` ×${batch}` : ''}
             </span>
           </Chip>
-          <span className="flex items-center gap-1.5">
+          <span className="ml-auto flex items-center gap-1.5">
+            <span className="font-mono text-[11px] text-ink-500 max-sm:hidden" title={extras > 2 ? `+${extras} characters added at submit (caption / style)` : undefined}>
+              {tokens} tok{extras > 2 ? ` +${extras}` : ''}
+            </span>
             <NumberInput value={count} onChange={(c) => setCount(Math.max(1, Math.min(32, Math.round(c))))} min={1} max={32} className="h-8 w-11 text-center pointer-coarse:h-10" aria-label="Runs to queue" />
             {mine.length > 0 && (
               <Tip label="Interrupt the running job and drop the studio's queued jobs (Esc)">

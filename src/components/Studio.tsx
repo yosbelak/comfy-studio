@@ -1,7 +1,7 @@
 import * as Popover from '@radix-ui/react-popover';
 import * as RTooltip from '@radix-ui/react-tooltip';
-import { Ellipsis, PenLine, LayoutGrid, SlidersHorizontal, X } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Cpu, Image as ImageIcon, LayoutGrid, PenLine, RefreshCw, ScanText, Settings2, SlidersHorizontal, Sparkles, Trash, Wand2, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import {
   browseFolder,
@@ -28,7 +28,7 @@ import { InterrogatePanel } from './InterrogatePanel';
 import { PreferencesPanel } from './PreferencesPanel';
 import { EnginePills, EngineSettings, PresetList } from './LeftSidebar';
 import { DimensionsPanel, LoraStack, SamplingPanel } from './RightDeck';
-import { Button, IconButton } from './ui/primitives';
+import { Button, IconButton, Tip } from './ui/primitives';
 
 export default function Studio() {
   useEffect(() => initGeneration(), []);
@@ -54,51 +54,33 @@ export default function Studio() {
   return (
     <RTooltip.Provider>
       <div className="relative flex h-dvh flex-col bg-ink-950">
+        <TopBar desk={desk} floating={!mobile} />
         {desk.launch && <Welcome launch={desk.launch} refresh={desk.refresh} />}
-        {mobile ? <MobileViews desk={desk} /> : <DesktopShell desk={desk} />}
+        {mobile ? <MobileViews /> : <DesktopShell />}
         <Toast />
       </div>
     </RTooltip.Provider>
   );
 }
 
-/** The four working tools, as labelled tabs. Preferences opens from the "more" menu and has no tab. */
-const TOOLS: { id: Tool; label: string }[] = [
-  { id: 'settings', label: 'Settings' },
-  { id: 'denoise', label: 'Denoise' },
-  { id: 'interrogate', label: 'Describe' },
-  { id: 'expand', label: 'Expand' },
+const TOOLS: { id: Tool; label: string; icon: typeof Cpu }[] = [
+  { id: 'settings', label: 'Settings', icon: SlidersHorizontal },
+  { id: 'denoise', label: 'Denoise', icon: Wand2 },
+  { id: 'interrogate', label: 'Interrogate', icon: ScanText },
+  { id: 'expand', label: 'Expand', icon: Sparkles },
+  { id: 'preferences', label: 'Preferences', icon: Settings2 },
 ];
 
-function ToolTabs({ tool, onChange }: { tool: Tool; onChange: (t: Tool) => void }) {
-  return (
-    <nav aria-label="Tools" className="flex min-w-0 gap-0.5 overflow-x-auto">
-      {TOOLS.map(({ id, label }) => (
-        <button
-          key={id}
-          aria-pressed={tool === id}
-          onClick={() => onChange(id)}
-          className={cn(
-            'h-8 shrink-0 rounded-lg px-2.5 text-[12.5px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:h-10 pointer-coarse:px-3',
-            tool === id ? 'bg-white/10 text-ink-100' : 'text-ink-400 hover:bg-white/5 hover:text-ink-200',
-          )}
-        >
-          {label}
-        </button>
-      ))}
-    </nav>
-  );
-}
-
-/** Everything the settings tab holds: what you change often first, the sampler last. */
+/** Everything the settings drawer holds, in working order. */
 function SettingsContent() {
   return (
     <>
       <EngineSettings />
-      <DimensionsPanel />
+      {/* the current engine's own LoRAs; Krea 2 refine has its list in the refine panel */}
       <LoraStack />
-      <PresetList />
       <SamplingPanel />
+      <DimensionsPanel />
+      <PresetList />
     </>
   );
 }
@@ -126,103 +108,82 @@ function useHeight(initial: number): [(el: HTMLElement | null) => void, number] 
 
 /** top of the floating chrome, under the floating top bar */
 const TOP = 60;
-const CARD = 360;
-const TOOL_KEY = 'studio-tool';
-
-/** The open tool survives a reload; closed (the image and the prompt, nothing else) is the default. */
-function useOpenTool(): [Tool | null, (t: Tool | null) => void] {
-  const [tool, setToolState] = useState<Tool | null>(() => {
-    try {
-      const v = localStorage.getItem(TOOL_KEY) as Tool | null;
-      return v && [...TOOLS.map((t) => t.id), 'preferences'].includes(v) ? v : null;
-    } catch {
-      return null;
-    }
-  });
-  const setTool = (t: Tool | null) => {
-    setToolState(t);
-    try {
-      if (t) localStorage.setItem(TOOL_KEY, t);
-      else localStorage.removeItem(TOOL_KEY);
-    } catch {
-      /* private mode: just not remembered */
-    }
-  };
-  return [tool, setTool];
-}
+const RAIL = 52;
+const CARD = 340;
 
 /**
- * Tablet / desktop: the image fills the window. Over it float the top bar (Create / Library, engine, status),
- * a history strip and the prompt dock at the bottom, and one tools drawer on the right that opens on demand.
- * From 1280 px the image is fitted beside the drawer; below that the drawer floats over it.
+ * Tablet / desktop, floating canvas: the image (or the library) fills the window. Over it float the top bar,
+ * the tool rail with the open tool's card (left), the history column (right) and the prompt dock (bottom).
+ * From 1280 px the image is fitted beside the open card; below that the card floats over it.
  */
-function DesktopShell({ desk }: { desk: Desktop }) {
+function DesktopShell() {
   const wide = useMediaQuery('(min-width: 1280px)');
-  const [tool, setTool] = useOpenTool();
+  const [tool, setTool] = useState<Tool | null>(() => (matchMedia('(min-width: 1280px)').matches ? 'settings' : null));
   const [view, setView] = useState<'canvas' | 'gallery'>('canvas');
   const [dock, dockH] = useHeight(140);
+  const toggle = (t: Tool) => setTool((cur) => (cur === t ? null : t));
   const openDenoise = () => (setTool('denoise'), setView('canvas'));
-  const inset: Inset = { t: TOP, r: 16 + (tool && wide ? CARD + 12 : 0), b: Math.min(dockH + 4, 280), l: 16 };
-  const tab = (id: 'canvas' | 'gallery', label: string) => (
-    <button
-      key={id}
-      aria-pressed={view === id}
-      onClick={() => setView(id)}
-      className={cn(
-        'h-8 rounded-lg px-3 text-[12.5px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent',
-        view === id ? 'bg-white/10 text-ink-100' : 'text-ink-400 hover:bg-white/5 hover:text-ink-200',
-      )}
-    >
-      {label}
-    </button>
-  );
+  const inset: Inset = { t: TOP, r: view === 'canvas' ? 12 + 92 + 12 : 16, b: Math.min(dockH + 4, 240), l: 12 + RAIL + (tool && wide ? 8 + CARD : 0) + 12 };
+  const railBtn = (on: boolean) =>
+    cn(
+      'flex size-10 items-center justify-center rounded-xl transition-colors focus-visible:outline-2 focus-visible:outline-accent',
+      on ? 'bg-white/12 text-ink-100' : 'text-ink-400 hover:bg-white/6 hover:text-ink-200',
+    );
+  const current = TOOLS.find((t) => t.id === tool);
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden">
       <div className="absolute inset-0 flex">
         {view === 'canvas' ? <Canvas inset={inset} actions={false} onDenoise={openDenoise} /> : <Gallery inset={inset} onOpen={() => setView('canvas')} />}
       </div>
 
-      <TopBar
-        desk={desk}
-        floating
-        onPreferences={() => setTool('preferences')}
-        nav={<div className="flex gap-0.5">{[tab('canvas', 'Create'), tab('gallery', 'Library')]}</div>}
-        actions={
-          <button
-            aria-pressed={!!tool}
-            onClick={() => setTool(tool ? null : 'settings')}
-            className={cn(
-              'flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent',
-              tool ? 'bg-white/10 text-ink-100' : 'text-ink-300 hover:bg-white/5 hover:text-ink-100',
-            )}
-          >
-            <SlidersHorizontal className="size-3.5" /> Settings
-          </button>
-        }
-      />
+      <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex gap-2" style={{ top: TOP }}>
+        <nav aria-label="Tools" className="glass pointer-events-auto flex flex-col items-center gap-1 self-start rounded-2xl p-1.5" style={{ width: RAIL }}>
+          {TOOLS.map(({ id, label, icon: Icon }) => (
+            <Tip key={id} label={label} side="right">
+              <button aria-label={label} aria-pressed={tool === id} onClick={() => toggle(id)} className={railBtn(tool === id)}>
+                <Icon className="size-[18px]" />
+              </button>
+            </Tip>
+          ))}
+          <span className="my-1 h-px w-6 bg-white/10" />
+          <Tip label="Canvas" side="right">
+            <button aria-label="Canvas" aria-pressed={view === 'canvas'} onClick={() => setView('canvas')} className={railBtn(view === 'canvas')}>
+              <ImageIcon className="size-[18px]" />
+            </button>
+          </Tip>
+          <Tip label="Library" side="right">
+            <button aria-label="Library" aria-pressed={view === 'gallery'} onClick={() => setView('gallery')} className={railBtn(view === 'gallery')}>
+              <LayoutGrid className="size-[18px]" />
+            </button>
+          </Tip>
+        </nav>
+        {tool && current && (
+          <aside aria-label={current.label} className="glass pointer-events-auto flex flex-col overflow-hidden rounded-2xl" style={{ width: CARD }}>
+            <div className="flex h-11 shrink-0 items-center justify-between border-b border-white/[0.06] pl-4 pr-2">
+              <h2 className="flex items-center gap-2 text-[13px] font-semibold">
+                <current.icon className="size-4 text-ink-400" />
+                {current.label}
+              </h2>
+              <IconButton label="Close panel" onClick={() => setTool(null)}>
+                <X className="size-4" />
+              </IconButton>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+              <ToolContent tool={tool} />
+            </div>
+          </aside>
+        )}
+      </div>
 
-      {tool && (
-        <aside aria-label="Tools" className="glass pointer-events-auto absolute bottom-3 right-3 z-20 flex flex-col overflow-hidden rounded-2xl" style={{ top: TOP, width: CARD }}>
-          <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] pl-2 pr-2">
-            {tool === 'preferences' ? <h2 className="pl-2 text-[13px] font-semibold">Preferences</h2> : <ToolTabs tool={tool} onChange={setTool} />}
-            <IconButton label="Close panel" onClick={() => setTool(null)}>
-              <X className="size-4" />
-            </IconButton>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-            <ToolContent tool={tool} />
-          </div>
-        </aside>
+      {view === 'canvas' && (
+        <div className="pointer-events-none absolute bottom-3 right-3 z-20 flex flex-col" style={{ top: TOP }}>
+          <Filmstrip layout="column" />
+        </div>
       )}
 
-      {/* centred in the free space left of the drawer */}
+      {/* centred in the free space between the left chrome and the history column */}
       <div ref={dock} className="pointer-events-none absolute bottom-0 z-20 flex flex-col items-center gap-2" style={{ left: inset.l - 16, right: inset.r - 16 }}>
         {view === 'canvas' && <ImageActions onDenoise={openDenoise} />}
-        {view === 'canvas' && (
-          <div className="pointer-events-auto max-w-full">
-            <Filmstrip layout="strip" />
-          </div>
-        )}
         <div className="pointer-events-auto w-full">
           <Composer onTool={setTool} onGenerate={() => setView('canvas')} />
         </div>
@@ -231,47 +192,47 @@ function DesktopShell({ desk }: { desk: Desktop }) {
   );
 }
 
-type MobileView = 'create' | 'library' | 'tools';
+type MobileView = 'create' | 'settings' | 'denoise' | 'interrogate' | 'expand' | 'gallery';
 
-const MOBILE_TABS: { id: MobileView; label: string; icon: typeof PenLine }[] = [
+const MOBILE_TABS: { id: MobileView; label: string; icon: typeof Cpu }[] = [
   { id: 'create', label: 'Create', icon: PenLine },
-  { id: 'library', label: 'Library', icon: LayoutGrid },
-  { id: 'tools', label: 'Tools', icon: SlidersHorizontal },
+  { id: 'settings', label: 'Settings', icon: SlidersHorizontal },
+  { id: 'denoise', label: 'Denoise', icon: Wand2 },
+  { id: 'interrogate', label: 'Interrogate', icon: ScanText },
+  { id: 'expand', label: 'Expand', icon: Sparkles },
+  { id: 'gallery', label: 'Library', icon: LayoutGrid },
 ];
 
-/** Phones: canvas + composer as the home view, Library and Tools one tap away. */
-function MobileViews({ desk }: { desk: Desktop }) {
+/** Phones: canvas + composer as the home view, one panel per tab, tab bar above the home indicator. */
+function MobileViews() {
   const [view, setView] = useState<MobileView>('create');
-  const [tool, setTool] = useState<Tool>('settings');
   const running = useRuntime((s) => Object.values(s.jobs).some((j) => j.status === 'running'));
-  const openTool = (t: Tool) => (setTool(t), setView('tools'));
   return (
     <>
-      <TopBar desk={desk} floating={false} onPreferences={() => openTool('preferences')} />
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
         {view === 'create' && (
           <div className="flex min-h-0 flex-1 flex-col">
-            <Canvas onDenoise={() => openTool('denoise')} />
+            <Canvas onDenoise={() => setView('denoise')} />
             <Filmstrip />
           </div>
         )}
-        {view === 'library' && <Gallery onOpen={() => setView('create')} />}
-        {view === 'tools' && (
+        {view === 'settings' && (
           <>
-            <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-ink-800 bg-ink-900 px-2 py-1.5">
-              {tool === 'preferences' ? <h2 className="px-2 text-[13px] font-semibold">Preferences</h2> : <ToolTabs tool={tool} onChange={setTool} />}
+            <div className="border-b border-ink-800 p-3">
+              <EnginePills className="grid w-full grid-cols-2" />
             </div>
-            {tool === 'settings' && (
-              <div className="border-b border-ink-800 p-3">
-                <EnginePills className="grid w-full grid-cols-2" />
-              </div>
-            )}
-            <ToolContent tool={tool} />
+            <SettingsContent />
+            {/* phones: Preferences sits under Settings instead of a 7th bottom tab */}
+            <PreferencesPanel />
           </>
         )}
+        {view === 'denoise' && <DenoisePanel />}
+        {view === 'interrogate' && <InterrogatePanel onUse={() => setView('create')} />}
+        {view === 'expand' && <ExpandPanel onUse={() => setView('create')} />}
+        {view === 'gallery' && <Gallery onOpen={() => setView('create')} />}
       </div>
-      {view === 'create' && <Composer onTool={openTool} />}
-      <nav aria-label="Sections" className="grid shrink-0 grid-cols-3 border-t border-ink-800 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
+      {view === 'create' && <Composer onTool={(t) => setView(t === 'preferences' ? 'settings' : t)} />}
+      <nav aria-label="Sections" className="grid shrink-0 grid-cols-6 border-t border-ink-800 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
         {MOBILE_TABS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
@@ -281,7 +242,7 @@ function MobileViews({ desk }: { desk: Desktop }) {
           >
             <Icon className="size-5" />
             {label}
-            {id === 'create' && running && view !== 'create' && <span className="absolute right-[40%] top-2 size-2 animate-pulse rounded-full bg-ink-100" />}
+            {id === 'create' && running && view !== 'create' && <span className="absolute right-[30%] top-2 size-2 animate-pulse rounded-full bg-ink-100" />}
           </button>
         ))}
       </nav>
@@ -306,67 +267,11 @@ function useDesktop(): Desktop {
   return { server, launch, refresh };
 }
 
-/** Rarely used actions, out of the top bar. */
-function MoreMenu({ onPreferences }: { onPreferences: () => void }) {
-  const [open, setOpen] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const item = 'flex h-9 w-full items-center rounded-md px-2.5 text-left text-[12.5px] text-ink-200 hover:bg-white/8 focus-visible:outline-2 focus-visible:outline-accent';
-  return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger asChild>
-        <IconButton label="More">
-          <Ellipsis className="size-4" />
-        </IconButton>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content align="end" sideOffset={6} collisionPadding={8} className="glass z-50 w-56 rounded-xl p-1 shadow-xl">
-          <button
-            className={item}
-            onClick={async () => {
-              setOpen(false);
-              await comfy.freeMemory(true);
-              useRuntime.getState().notify('info', 'Asked ComfyUI to unload models');
-            }}
-          >
-            Free VRAM
-          </button>
-          <button
-            className={item}
-            disabled={refreshing}
-            onClick={async () => {
-              setRefreshing(true);
-              await loadObjectInfo(true);
-              setRefreshing(false);
-              setOpen(false);
-            }}
-          >
-            {refreshing ? 'Refreshing models…' : 'Refresh models'}
-          </button>
-          <button className={item} onClick={() => (setOpen(false), onPreferences())}>
-            Preferences
-          </button>
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
-  );
-}
-
-function TopBar({
-  desk: { server, launch, refresh },
-  floating,
-  nav,
-  actions,
-  onPreferences,
-}: {
-  desk: Desktop;
-  floating: boolean;
-  nav?: ReactNode;
-  actions?: ReactNode;
-  onPreferences: () => void;
-}) {
+function TopBar({ desk: { server, launch, refresh }, floating }: { desk: Desktop; floating: boolean }) {
   const connection = useRuntime((s) => s.connection);
   const infoError = useRuntime((s) => s.objectInfoError);
   const [vram, setVram] = useState<{ used: number; total: number; name: string } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -392,26 +297,53 @@ function TopBar({
   return (
     <header
       className={cn(
-        floating
-          ? // desktop: floats over the stage, with a soft fade so it reads over any image
-            'pointer-events-none absolute inset-x-0 top-0 z-30 grid h-[60px] grid-cols-[1fr_auto_1fr] items-center gap-3 bg-gradient-to-b from-ink-950/80 to-transparent px-3 [&>*]:pointer-events-auto'
-          : 'flex shrink-0 items-center justify-between gap-1 border-b border-ink-800 bg-ink-950 px-3 pt-[env(safe-area-inset-top)] [&>*]:h-11',
+        'flex shrink-0 items-center justify-between gap-3 px-4 pt-[env(safe-area-inset-top)] max-md:px-3',
+        // desktop: floats over the stage, with a soft fade so it reads over any image
+        floating ? 'pointer-events-none absolute inset-x-0 top-0 z-30 h-[60px] bg-gradient-to-b from-ink-950/80 to-transparent px-3 [&>*]:pointer-events-auto' : 'border-b border-ink-800 bg-ink-950 [&>*]:h-11',
       )}
     >
       <div className="flex min-w-0 items-center gap-3">
         <span className="flex shrink-0 items-center gap-2 text-[13.5px] font-semibold tracking-tight">
-          Comfy<span className="-ml-1.5 text-ink-400">Studio</span>
+          <span className="flex size-7 items-center justify-center rounded-[9px] bg-ink-100 text-ink-950 max-md:hidden">
+            <Wand2 className="size-3.5" />
+          </span>
+          <span>
+            Comfy<span className="text-ink-400">Studio</span>
+          </span>
         </span>
-        {nav && <div className="glass flex rounded-xl p-1">{nav}</div>}
+        <span className="font-mono text-[10.5px] text-ink-500 max-lg:hidden">v{__APP_VERSION__}</span>
+        <EnginePills className="ml-2 max-md:hidden" />
       </div>
-      {floating && <EnginePills />}
-      <div className={cn('flex items-center gap-2 max-md:gap-1', floating && 'glass h-10 justify-self-end rounded-xl pl-3 pr-1')}>
+      <div className={cn('flex items-center gap-3 max-md:gap-1', floating && 'glass h-10 rounded-xl pl-3 pr-1')}>
         {infoError && <span className="max-w-80 truncate text-[11.5px] text-danger max-md:hidden" title={infoError}>object_info: {infoError}</span>}
         {vram && (
-          <span className="whitespace-nowrap font-mono text-[11px] text-ink-400 max-md:mr-1" title={`${vram.name} · VRAM in use`}>
+          <span className="flex items-center gap-2 whitespace-nowrap font-mono text-[11px] text-ink-400 max-md:mr-1" title={vram.name}>
+            <Cpu className="size-3.5 max-md:hidden" />
+            <span className="relative h-1.5 w-20 overflow-hidden rounded-full bg-ink-700 max-md:hidden">
+              <span className="absolute inset-y-0 left-0 rounded-full bg-ink-300" style={{ width: `${(vram.used / vram.total) * 100}%` }} />
+            </span>
             {(vram.used / 2 ** 30).toFixed(1)}/{(vram.total / 2 ** 30).toFixed(0)} GB
           </span>
         )}
+        <IconButton
+          label="Unload models and free VRAM"
+          onClick={async () => {
+            await comfy.freeMemory(true);
+            useRuntime.getState().notify('info', 'Asked ComfyUI to unload models');
+          }}
+        >
+          <Trash className="size-3.5" />
+        </IconButton>
+        <IconButton
+          label="Refresh models (object_info)"
+          onClick={async () => {
+            setRefreshing(true);
+            await loadObjectInfo(true);
+            setRefreshing(false);
+          }}
+        >
+          <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} />
+        </IconButton>
         {server !== null ? (
           <ServerPicker
             server={server}
@@ -438,13 +370,10 @@ function TopBar({
             <span className="max-md:sr-only">{connection === 'open' ? 'Connected' : connection === 'closed' ? 'Offline' : 'Reconnecting…'}</span>
           </span>
         )}
-        {actions}
-        <MoreMenu onPreferences={onPreferences} />
       </div>
     </header>
   );
 }
-
 
 const DEFAULT_SERVER = 'http://127.0.0.1:8188';
 
