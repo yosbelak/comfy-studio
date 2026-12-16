@@ -8,7 +8,8 @@ export function describeNode(id: string, n: ApiNode | undefined): string {
   if (!n) return `Node ${id}`;
   const i = n.inputs ?? {};
   // node-id prefixes the pipeline gives its sub-graphs
-  const stage = id.startsWith('k2_') ? 'Krea 2 refine · ' : id.startsWith('i2i_') ? 'Input image · ' : id.startsWith('sr_') ? 'Kandinsky SR · ' : '';
+  const refMatch = /^ref_(\d+)$/.exec(id);
+  const stage = id.startsWith('k2_') ? 'Krea 2 refine · ' : id.startsWith('i2i_') ? 'Input image · ' : id.startsWith('sr_') ? 'Kandinsky SR · ' : refMatch ? `Reference ${refMatch[1]} · ` : '';
   const title = n._meta?.title ?? '';
   const what = ((): string => {
     switch (n.class_type) {
@@ -25,8 +26,12 @@ export function describeNode(id: string, n: ApiNode | undefined): string {
         return `Applying LoRA ${file(i.lora_name)} ×${i.strength_model ?? 1}`;
       case 'CLIPTextEncode':
         return /negative/i.test(title) ? 'Encoding negative prompt' : 'Encoding prompt';
-      case 'MiniMaxH3ImageConditioning':
-        return `Encoding prompt for H3 (${i.width}×${i.height})`;
+      case 'MiniMaxH3ImageConditioning': {
+        const refCount = Object.keys(i).filter((k) => k.startsWith('images.image_')).length;
+        return refCount > 0
+          ? `Encoding prompt + ${refCount} ref${refCount === 1 ? '' : 's'} for H3 (${i.width}×${i.height})`
+          : `Encoding prompt for H3 (${i.width}×${i.height})`;
+      }
       case 'ConditioningZeroOut':
         return 'Zeroing the negative (cfg 1)';
       case 'EmptyLatentImage':
@@ -50,13 +55,13 @@ export function describeNode(id: string, n: ApiNode | undefined): string {
       case 'ImageScale':
         return `Scaling the image to ${i.width}×${i.height}`;
       case 'LoadImage':
-        return 'Loading the input image';
+        return refMatch ? `Loading <Picture ${refMatch[1]}>` : 'Loading the input image';
       case 'SaveImage':
         return 'Saving the PNG';
       case 'TextGenerate':
         return 'Writing the text';
       case 'StudioLMStudioChat':
-        return /joycaption/i.test(String(i.model ?? '')) ? 'Running JoyCaption Beta One' : /qwen4/i.test(String(i.model ?? '')) ? 'Running Qwen4 35B-A3B' : 'Running Qwen3.8 27B Heretic';
+        return /joycaption/i.test(String(i.model ?? '')) ? 'Running JoyCaption Beta One' : 'Running Qwen3.8 27B Heretic';
       case 'PreviewAny':
         return 'Returning the text';
       case 'SeedVR2Conditioning':

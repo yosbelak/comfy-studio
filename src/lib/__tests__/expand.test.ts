@@ -1,10 +1,41 @@
 import { describe, expect, it } from 'vitest';
-import { buildExpandPrompt, capWords, cleanExpansion, countWords } from '@/services/expand';
-import { buildLmStudioChatPrompt, captionerLabel, captionerSubLabel, expanderOptions, interrogatorOptions, isJoyCaption, isQwen38, JOYCAPTION_ID, JOYCAPTION_MODEL, pickCaptioner, pickExpander, QWEN38_27B_ID, QWEN38_27B_MODEL, QWEN4_ID } from '@/services/interrogate';
+import { buildExpandPrompt, capWords, cleanExpansion, countWords, formatExpandUserPrompt, resolveExpandMode, systemPrompt } from '@/services/expand';
+import { buildLmStudioChatPrompt, captionerLabel, captionerSubLabel, expanderOptions, interrogatorOptions, isJoyCaption, isQwen38, JOYCAPTION_ID, JOYCAPTION_MODEL, pickCaptioner, pickExpander, QWEN38_27B_ID, QWEN38_27B_MODEL } from '@/services/interrogate';
 
 describe('prompt expander', () => {
-  it('cleans labels, markdown, think blocks and quotes', () => {
+  it('cleans labels, markdown, think blocks, JSON wrappers and quotes', () => {
     expect(cleanExpansion('<think>x</think>**Prompt:** "A red fox\nin snow."')).toBe('A red fox in snow.');
+    expect(
+      cleanExpansion(
+        '<think>plan</think>```json\n{"expanded_caption":"The man in <Picture 1> is <Subject 1>. The target image shows <Subject 1> laughing.","target_aspect_ratio":"3:2"}\n```',
+      ),
+    ).toBe('The man in <Picture 1> is <Subject 1>. The target image shows <Subject 1> laughing.');
+  });
+  it('resolves Auto expand mode from active engine and loaded H3 references', () => {
+    expect(resolveExpandMode('auto', 'krea2', 0)).toBe('krea2');
+    expect(resolveExpandMode('auto', 'krea2', 2)).toBe('krea2');
+    expect(resolveExpandMode('auto', 'h3', 0)).toBe('h3-t2i');
+    expect(resolveExpandMode('auto', 'h3', 2)).toBe('h3-ref');
+    expect(resolveExpandMode('h3-ref', 'krea2', 0)).toBe('h3-ref');
+    expect(resolveExpandMode('krea2', 'h3', 2)).toBe('krea2');
+  });
+  it('builds MiniMax H3 Reference prompts with active <Picture N> slots, labels, and <Subject N> rules', () => {
+    const refs = [
+      { id: '1', image: { filename: 'img_01.jpg', subfolder: 'studio_h3_refs', type: 'input' as const }, enabled: true, label: 'Barack Obama' },
+      { id: '2', image: { filename: 'skip.jpg', subfolder: 'studio_h3_refs', type: 'input' as const }, enabled: false, label: 'Ignored' },
+      { id: '3', image: { filename: 'trump.png', subfolder: 'studio_h3_refs', type: 'input' as const }, enabled: true },
+    ];
+    expect(systemPrompt('h3-ref')).toContain('<Picture N>');
+    expect(systemPrompt('h3-ref')).toContain('<Subject 1>');
+    expect(systemPrompt('h3-t2i')).toContain('MiniMax H3 Image');
+    const userMsg = formatExpandUserPrompt('obama laughing beside trump', 'h3-ref', refs);
+    expect(userMsg).toContain('- <Picture 1>: Barack Obama (file: img_01.jpg)');
+    expect(userMsg).toContain('- <Picture 2>: trump.png');
+    expect(userMsg).not.toContain('skip.jpg');
+    const graph = buildExpandPrompt('obama laughing beside trump', { clip_name: 'qwen3.5_9b.safetensors', type: 'moss_image' }, { mode: 'h3-ref', refs });
+    expect(graph.gen.inputs.max_length).toBe(768);
+    expect(String(graph.gen.inputs.prompt)).toContain('Barack Obama (file: img_01.jpg)');
+    expect(String(graph.gen.inputs.prompt)).toContain('The target image');
   });
   it('caps words on a sentence end when it can', () => {
     const text = `${'word '.repeat(200)}end. ${'more '.repeat(100)}`;
@@ -19,13 +50,12 @@ describe('prompt expander', () => {
     expect(p.clip.inputs.clip_name).toBe('qwen3.5_9b.safetensors');
     expect(String(p.gen.inputs.prompt)).toMatch(/Seed:\na cafe$/);
   });
-  it('offers Qwen3.8 27B, Qwen4 and JoyCaption Beta One in both Interrogate and Expand', () => {
+  it('offers Qwen3.8 27B and JoyCaption Beta One in both Interrogate and Expand', () => {
     const local = ['qwen3.5_9b_uncensored_int8_convrot.safetensors'];
-    expect(interrogatorOptions(local).map((o) => o.clip_name)).toEqual([local[0], QWEN38_27B_ID, QWEN4_ID, JOYCAPTION_ID]);
-    expect(expanderOptions(local).map((o) => o.clip_name)).toEqual([local[0], QWEN38_27B_ID, QWEN4_ID, JOYCAPTION_ID]);
+    expect(interrogatorOptions(local).map((o) => o.clip_name)).toEqual([local[0], QWEN38_27B_ID, JOYCAPTION_ID]);
+    expect(expanderOptions(local).map((o) => o.clip_name)).toEqual([local[0], QWEN38_27B_ID, JOYCAPTION_ID]);
     expect(pickCaptioner(local, QWEN38_27B_ID)?.clip_name).toBe(QWEN38_27B_ID);
     expect(pickCaptioner(local, JOYCAPTION_ID)?.clip_name).toBe(JOYCAPTION_ID);
-    expect(pickExpander(local, QWEN4_ID)?.clip_name).toBe(QWEN4_ID);
     expect(pickExpander(local, JOYCAPTION_ID)?.clip_name).toBe(JOYCAPTION_ID);
     expect(pickCaptioner([], '')?.clip_name).toBe(QWEN38_27B_ID);
     expect(isQwen38(QWEN38_27B_ID)).toBe(true);
@@ -33,7 +63,6 @@ describe('prompt expander', () => {
     expect(captionerLabel(QWEN38_27B_ID)).toBe('Qwen3.8 27B Heretic');
     expect(captionerSubLabel(QWEN38_27B_ID)).toBe('mradermacher · LM Studio');
     expect(captionerLabel(JOYCAPTION_ID)).toBe('JoyCaption Beta One');
-    expect(captionerLabel(QWEN4_ID)).toBe('Qwen4 35B-A3B');
     expect(captionerSubLabel(JOYCAPTION_ID)).toBe('Q8_0 · NSFW · LM Studio');
   });
   it('builds queueable StudioLMStudioChat graphs for text and vision', () => {

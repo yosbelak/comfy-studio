@@ -1,13 +1,14 @@
 import { ArrowRight, Bookmark, Check, Image, Plus, Trash2, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '@/lib/cn';
-import { kandinskyInputCapMp, KREA2_STYLES } from '@/lib/pipelines';
+import { activeH3References, kandinskyInputCapMp, KREA2_STYLES } from '@/lib/pipelines';
 import { BUILTIN_PRESETS, type Preset } from '@/lib/presets';
 import { useRuntime, useStudio } from '@/store/studio';
 import type { Krea2Style, ProfileId } from '@/types/comfy';
 import { isH3File, isKrea2File, PROFILE_META, useCombo } from './hooks';
+import { H3ReferencesPanel } from './H3References';
 import { LoraStack } from './RightDeck';
-import { Button, FieldLabel, IconButton, ModelPicker, Section, Segmented, SliderField, Toggle } from './ui/primitives';
+import { Button, Disclosure, FieldLabel, IconButton, ModelPicker, Section, Segmented, SliderField, Toggle } from './ui/primitives';
 
 /** The chosen engine's own settings (models, refine) plus presets, for the settings drawer. */
 export function EngineSettings() {
@@ -18,6 +19,7 @@ export function EngineSettings() {
       {profile === 'h3' && (
         <>
           <H3PipelineStrip />
+          <H3ReferencesPanel />
           <H3Panel />
           <RefinePanel />
           <H3KandinskyPanel />
@@ -67,9 +69,11 @@ function PipelineStrip({
 function H3PipelineStrip() {
   const h = useStudio((s) => s.h3);
   const update = useStudio((s) => s.updateH3);
+  const refCount = activeH3References(h.references).length;
   return (
     <PipelineStrip
       steps={[
+        ...(refCount > 0 ? [{ label: 'Refs', sub: `${refCount}`, active: true, color: 'var(--color-h3)', title: `${refCount} active reference image${refCount === 1 ? '' : 's'} (<Picture 1>${refCount > 1 ? `–<Picture ${refCount}>` : ''})` }] : []),
         { label: 'H3', active: true, color: 'var(--color-h3)' },
         {
           label: 'Krea 2',
@@ -150,7 +154,7 @@ function Krea2Panel() {
     applyPreset({ ...p, megapixels: undefined });
   };
   return (
-    <Section title="Krea 2 pipeline">
+    <Section title="Krea 2">
       <div className="space-y-3">
         <div>
           <FieldLabel hint={k.variant === 'turbo' ? '1–8 steps · cfg 1' : '25–40 steps · cfg 3.5–5'}>Variant</FieldLabel>
@@ -164,37 +168,6 @@ function Krea2Panel() {
             ]}
           />
         </div>
-        <div>
-          <FieldLabel>Diffusion model</FieldLabel>
-          <ModelPicker value={k.unet} options={unets} onChange={(unet) => update({ unet })} filter={isKrea2File} />
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <FieldLabel>Text encoder</FieldLabel>
-            <ModelPicker value={k.textEncoder} options={clips} onChange={(textEncoder) => update({ textEncoder })} />
-          </div>
-          <div>
-            <FieldLabel>VAE</FieldLabel>
-            <ModelPicker value={k.vae} options={vaes} onChange={(vae) => update({ vae })} />
-          </div>
-        </div>
-        {k.variant === 'turbo' && (
-          <div>
-            <FieldLabel hint="injected first">Distill LoRA</FieldLabel>
-            <ModelPicker
-              value={k.turboLora}
-              options={loras}
-              onChange={(turboLora) => update({ turboLora })}
-              allowNone="None (model is distilled)"
-              filter={(n) => /turbo|step|lightning|dmd/i.test(n) && isKrea2File(n)}
-            />
-            {k.turboLora && (
-              <div className="mt-2">
-                <SliderField label="Strength" value={k.turboLoraStrength} onChange={(turboLoraStrength) => update({ turboLoraStrength })} min={0} max={2} step={0.05} accent="var(--color-k2)" />
-              </div>
-            )}
-          </div>
-        )}
         <div>
           <FieldLabel hint="appended to prompt">Style</FieldLabel>
           <div className="grid grid-cols-2 gap-1.5">
@@ -213,6 +186,39 @@ function Krea2Panel() {
             ))}
           </div>
         </div>
+        <Disclosure label="Model files">
+          <div>
+            <FieldLabel>Diffusion model</FieldLabel>
+            <ModelPicker value={k.unet} options={unets} onChange={(unet) => update({ unet })} filter={isKrea2File} />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <FieldLabel>Text encoder</FieldLabel>
+              <ModelPicker value={k.textEncoder} options={clips} onChange={(textEncoder) => update({ textEncoder })} />
+            </div>
+            <div>
+              <FieldLabel>VAE</FieldLabel>
+              <ModelPicker value={k.vae} options={vaes} onChange={(vae) => update({ vae })} />
+            </div>
+          </div>
+          {k.variant === 'turbo' && (
+            <div>
+              <FieldLabel hint="injected first">Distill LoRA</FieldLabel>
+              <ModelPicker
+                value={k.turboLora}
+                options={loras}
+                onChange={(turboLora) => update({ turboLora })}
+                allowNone="None (model is distilled)"
+                filter={(n) => /turbo|step|lightning|dmd/i.test(n) && isKrea2File(n)}
+              />
+              {k.turboLora && (
+                <div className="mt-2">
+                  <SliderField label="Strength" value={k.turboLoraStrength} onChange={(turboLoraStrength) => update({ turboLoraStrength })} min={0} max={2} step={0.05} accent="var(--color-k2)" />
+                </div>
+              )}
+            </div>
+          )}
+        </Disclosure>
       </div>
     </Section>
   );
@@ -225,7 +231,7 @@ function H3Panel() {
   const clips = useCombo('CLIPLoader', 'clip_name');
   const vaes = useCombo('VAELoader', 'vae_name');
   return (
-    <Section title="H3 Image modules">
+    <Section title="H3 model files" defaultOpen={false}>
       <div className="space-y-3">
         <div>
           <FieldLabel>Diffusion model</FieldLabel>
@@ -428,24 +434,6 @@ function presetMatches(p: Preset, s: ReturnType<typeof useStudio.getState>): boo
   return true;
 }
 
-function deriveUserTags(p: Preset): string[] {
-  const tags: string[] = [];
-  if (p.sampling?.steps) tags.push(`${p.sampling.steps} st`);
-  if (p.profile === 'krea2' && p.krea2?.variant) tags.push(p.krea2.variant === 'turbo' ? 'Turbo' : 'RAW');
-  if (p.profile === 'h3') {
-    if (p.h3?.refine) tags.push('H3 → K2');
-    if (p.h3?.kandinskySr) tags.push(`SR ${p.h3.srScale ?? '2x'} · c${p.h3.srCreativity ?? 6}`);
-  }
-  return tags;
-}
-
-function tagStyle(tag: string): string {
-  if (/^SR\b/i.test(tag)) return 'border-sr/30 bg-sr/10 text-sr';
-  if (/K2|Turbo|RAW/i.test(tag)) return 'border-k2/30 bg-k2/10 text-k2';
-  if (/^H3/i.test(tag)) return 'border-h3/30 bg-h3/10 text-h3';
-  return 'border-white/10 bg-white/[0.04] text-ink-300';
-}
-
 export function PresetList() {
   const state = useStudio();
   const { profile, userPresets, applyPreset, saveUserPreset: save, deleteUserPreset: del } = state;
@@ -455,7 +443,8 @@ export function PresetList() {
   return (
     <Section
       title="Presets"
-      className="border-b-0"
+      defaultOpen={false}
+      summary={<span className="truncate text-[11.5px] text-ink-500">{presets.find((p) => presetMatches(p, state))?.label ?? 'custom'}</span>}
       right={
         <IconButton label="Save current settings as a preset" onClick={() => setNaming('')}>
           <Plus className="size-3.5" />
@@ -484,47 +473,27 @@ export function PresetList() {
           </Button>
         </form>
       )}
-      <div className="space-y-2">
+      <div className="space-y-1">
         {presets.map((p) => {
           const active = presetMatches(p, state);
-          const tags = p.tags ?? deriveUserTags(p);
           return (
             <div key={p.id} className="group relative">
               <button
                 onClick={() => applyPreset(p)}
                 aria-pressed={active}
-                style={active ? { borderColor: `color-mix(in srgb, ${accent} 55%, transparent)` } : undefined}
+                title={p.description}
                 className={cn(
-                  'w-full rounded-xl border px-3 py-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-accent',
-                  active
-                    ? 'bg-white/[0.06] shadow-[0_1px_0_rgb(255_255_255/0.04)_inset]'
-                    : 'border-ink-800 bg-ink-950/60 hover:border-ink-700 hover:bg-ink-900/80',
+                  'flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[12.5px] transition-colors focus-visible:outline-2 focus-visible:outline-accent',
+                  active ? 'bg-white/[0.08] text-ink-100' : 'text-ink-300 hover:bg-white/[0.04] hover:text-ink-100',
                 )}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-medium text-ink-100">
-                    {!p.builtin && <Bookmark className="size-3 shrink-0 text-accent" />}
-                    <span className="truncate">{p.label}</span>
-                  </span>
-                  {active && (
-                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 font-mono text-[9.5px] font-medium" style={{ color: accent, background: `color-mix(in srgb, ${accent} 14%, transparent)` }}>
-                      <Check className="size-2.5" /> Active
-                    </span>
-                  )}
-                </div>
-                {tags.length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap gap-1">
-                    {tags.map((t) => (
-                      <span key={t} className={cn('rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-none', tagStyle(t))}>
-                        {t}
-                      </span>
-                    ))}
-                  </div>
-                )}
-                <span className="mt-1.5 block text-[11.5px] leading-snug text-ink-400">{p.description}</span>
+                <span className="size-1.5 shrink-0 rounded-full" style={{ background: active ? accent : 'var(--color-ink-700)' }} />
+                {!p.builtin && <Bookmark className="size-3 shrink-0 text-ink-500" />}
+                <span className="min-w-0 flex-1 truncate">{p.label}</span>
+                {active && <Check className="size-3.5 shrink-0" style={{ color: accent }} />}
               </button>
               {!p.builtin && (
-                <IconButton label="Delete preset" className="absolute right-1.5 top-1.5 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" onClick={() => del(p.id)}>
+                <IconButton label="Delete preset" className="absolute right-1 top-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100" onClick={() => del(p.id)}>
                   <Trash2 className="size-3.5" />
                 </IconButton>
               )}

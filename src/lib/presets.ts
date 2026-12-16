@@ -77,6 +77,16 @@ export const BUILTIN_PRESETS: Preset[] = [
     megapixels: 4,
   },
   {
+    id: 'h3-ref-sr-4mp',
+    profile: 'h3',
+    label: 'Reference Lock · H3 → Kandinsky 2x',
+    description: 'Direct H3 multi-reference + Kandinsky 2x SR (no Krea 2 repaint, zero face drift). Best for likenesses without LoRA.',
+    tags: ['~26 s', '4 MP', 'H3', 'SR 2x · c5'],
+    sampling: { steps: 6, cfg: 1, sampler: 'sa_solver', scheduler: 'sgm_uniform', shift: 0, kitchenAttention: false },
+    h3: { refine: false, kandinskySr: true, srScale: '2x', srCreativity: 5, downsizeEnabled: true, downsizeMp: 4 },
+    megapixels: 4,
+  },
+  {
     id: 'h3-k2-best',
     profile: 'h3',
     label: 'Keeper · H3 → Krea 2',

@@ -130,11 +130,11 @@ describe('graph ops', () => {
 describe('interrogate graph', () => {
   it('annotates output images and keeps input subfolders plain', async () => {
     const { buildInterrogatePrompt, pickCaptioner } = await import('@/services/interrogate');
-    const { captionerOptions, captionerLabel, buildModifyPrompt, interrogatorOptions, JOYCAPTION_ID, QWEN38_27B_ID, QWEN4_ID } = await import('@/services/interrogate');
+    const { captionerOptions, captionerLabel, buildModifyPrompt, interrogatorOptions, JOYCAPTION_ID, QWEN38_27B_ID } = await import('@/services/interrogate');
     const files = ['qwen3vl_4b_uncensored_int8_convrot.safetensors', 'qwen3.5_9b_int8_convrot.safetensors', 'qwen3vl_32b_h3.safetensors', 'umt5.safetensors'];
-    // Interrogate offers installed Qwen3.5 9B plus LM Studio VLMs (Qwen3.8 27B, Qwen4, JoyCaption Beta One)
+    // Interrogate offers installed Qwen3.5 9B plus LM Studio VLMs (Qwen3.8 27B, JoyCaption Beta One)
     expect(captionerOptions(files).map((c) => c.type)).toEqual(['krea2', 'moss_image']);
-    expect(interrogatorOptions(files).map((c) => c.clip_name)).toEqual([files[1], QWEN38_27B_ID, QWEN4_ID, JOYCAPTION_ID]);
+    expect(interrogatorOptions(files).map((c) => c.clip_name)).toEqual([files[1], QWEN38_27B_ID, JOYCAPTION_ID]);
     expect(interrogatorOptions(files, false).map((c) => c.clip_name)).toEqual([files[1]]);
     const cap = pickCaptioner(files, 'qwen3vl_4b_uncensored_int8_convrot.safetensors')!;
     expect(cap).toEqual({ clip_name: files[1], type: 'moss_image' });

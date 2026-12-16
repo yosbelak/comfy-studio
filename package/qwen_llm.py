@@ -99,6 +99,36 @@ def _detect_lms_endpoint(lms: str | None) -> str | None:
     return None
 
 
+def _resolve_model_from_items(items: list, model: str) -> str:
+    """Resolve `model` against parsed `lms ls --json` entries, matching modelKey first, then publisher/path metadata."""
+    llm_items = [it for it in items if isinstance(it, dict) and it.get("modelKey") and "mmproj" not in str(it.get("modelKey")).lower()]
+    wanted = model.lower()
+    # 1. Exact modelKey match
+    for it in llm_items:
+        key = str(it["modelKey"])
+        if key.lower() == wanted:
+            return key
+    # 2. Forward substring match on modelKey (e.g. "huihui-qwen4-35b-a3b-abliterated@q2_k_xl")
+    forward = [it for it in llm_items if wanted in str(it["modelKey"]).lower()]
+    if forward:
+        forward.sort(key=lambda it: (not bool(it.get("vision")), len(str(it["modelKey"]))))
+        return str(forward[0]["modelKey"])
+    # 3. Match against publisher / path / indexedModelIdentifier / displayName (e.g. huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF/...)
+    tokens = [t for t in re.split(r"[^a-z0-9]+", wanted) if t]
+    meta_hits = []
+    for it in llm_items:
+        hay = " ".join(
+            str(it.get(k) or "")
+            for k in ("modelKey", "publisher", "path", "indexedModelIdentifier", "displayName")
+        ).lower()
+        if wanted in hay or (tokens and all(t in hay for t in tokens)):
+            meta_hits.append(it)
+    if meta_hits:
+        meta_hits.sort(key=lambda it: (not bool(it.get("vision")), len(str(it["modelKey"]))))
+        return str(meta_hits[0]["modelKey"])
+    return model
+
+
 def _resolve_lms_model_key(lms: str | None, model: str) -> str:
     """Resolve a model name or substring to its exact LM Studio modelKey via `lms ls --json`."""
     if not lms:
@@ -108,8 +138,7 @@ def _resolve_lms_model_key(lms: str | None, model: str) -> str:
         items = json.loads(res.stdout or "[]")
         if not isinstance(items, list):
             return model
-        keys = [str(it.get("modelKey") or "") for it in items if isinstance(it, dict) and it.get("modelKey")]
-        return _match_model(keys, model) or model
+        return _resolve_model_from_items(items, model)
     except Exception:
         pass
     return model
@@ -244,7 +273,7 @@ def chat_completion(
         matched_model = _match_model(loaded, load_key, model)
         if not matched_model and lms and _is_loopback(endpoint):
             ctx = "8192" if "joycaption" in load_key.lower() else "16384"
-            # Qwen4 35B-A3B is ~31 GB: let LM Studio pick a partial offload instead of failing on "max"
+            # Qwen4 35B-A3B (e.g. Huihui abliterated Q2_K_XL): let LM Studio pick GPU offload cleanly
             gpu = [] if "qwen4" in load_key.lower() else ["--gpu", "max"]
             res = subprocess.run(
                 [lms, "load", load_key, *gpu, "--context-length", ctx, "--yes"],

@@ -86,7 +86,6 @@ Choose **either** (or both):
    - [LM Studio](https://lmstudio.ai/) with its local server (`http://127.0.0.1:1234`) and `lms` CLI installed (`~/.lmstudio/bin/lms`).
    - Supported GGUF + `mmproj` models selectable in the UI:
      - `minimax-h3-prompt-rewriter-qwen3.8-27b-ref2va-heretic` *(Qwen3.8 27B Heretic)*
-     - `qwen4-35b-a3b` *(unsloth Qwen4 35B-A3B UD-IQ4_XS + F16 mmproj)*
      - `llama-joycaption-beta-one-hf-llava` *(JoyCaption Beta One Q8_0)*
    - Automatic VRAM handoff unloads ComfyUI models before inference and unloads the LM Studio model afterward.
 

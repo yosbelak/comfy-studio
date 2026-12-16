@@ -5,7 +5,9 @@ import type {
   GenerationResult,
   Krea2Settings,
   LoraSlot,
+  H3ReferenceSlot,
   H3Settings,
+  ImageRef,
   Img2ImgSettings,
   ObjectInfo,
   ProfileId,
@@ -30,7 +32,7 @@ const H3_KANDINSKY_DEFAULT = {
   downsizeEnabled: true,
   downsizeMp: 4,
 };
-const H3_DEFAULT: H3Settings = { ...DEFAULT_MODELS.h3, ...REFINE, ...H3_KANDINSKY_DEFAULT };
+const H3_DEFAULT: H3Settings = { ...DEFAULT_MODELS.h3, ...REFINE, ...H3_KANDINSKY_DEFAULT, references: [] };
 
 const samplingDefaults: Record<ProfileId, SamplingParams> = {
   krea2: { seed: 0, seedMode: 'random', steps: 8, cfg: 1, shift: 0, sampler: 'er_sde', scheduler: 'simple', width: 1536, height: 2736, batch: 1, kitchenAttention: true },
@@ -59,6 +61,12 @@ export interface StudioState {
   updateSampling: (patch: Partial<SamplingParams>, profile?: ProfileId) => void;
   updateKrea2: (patch: Partial<Krea2Settings>) => void;
   updateH3: (patch: Partial<H3Settings>) => void;
+  addH3Reference: (image: ImageRef) => void;
+  updateH3Reference: (id: string, patch: Partial<H3ReferenceSlot>) => void;
+  toggleH3Reference: (id: string) => void;
+  removeH3Reference: (id: string) => void;
+  reorderH3References: (from: number, to: number) => void;
+  clearH3References: () => void;
   updateImg2Img: (patch: Partial<Img2ImgSettings>) => void;
   setMegapixels: (mp: number) => void;
   addLora: (name?: string, target?: ProfileId) => void;
@@ -111,6 +119,43 @@ export const useStudio = create<StudioState>()(
       updateSampling: (patch, profile) => set((s) => { const p = profile ?? s.profile; return { sampling: { ...s.sampling, [p]: { ...s.sampling[p], ...patch } } }; }),
       updateKrea2: (patch) => set((s) => ({ krea2: { ...s.krea2, ...patch } })),
       updateH3: (patch) => set((s) => ({ h3: { ...s.h3, ...patch } })),
+      addH3Reference: (image) =>
+        set((s) => ({
+          h3: {
+            ...s.h3,
+            references: [...(s.h3.references ?? []), { id: uid(), image, enabled: true }],
+          },
+        })),
+      updateH3Reference: (id, patch) =>
+        set((s) => ({
+          h3: {
+            ...s.h3,
+            references: (s.h3.references ?? []).map((ref) => (ref.id === id ? { ...ref, ...patch } : ref)),
+          },
+        })),
+      toggleH3Reference: (id) =>
+        set((s) => ({
+          h3: {
+            ...s.h3,
+            references: (s.h3.references ?? []).map((ref) => (ref.id === id ? { ...ref, enabled: !ref.enabled } : ref)),
+          },
+        })),
+      removeH3Reference: (id) =>
+        set((s) => ({
+          h3: {
+            ...s.h3,
+            references: (s.h3.references ?? []).filter((ref) => ref.id !== id),
+          },
+        })),
+      reorderH3References: (from, to) =>
+        set((s) => {
+          const list = [...(s.h3.references ?? [])];
+          const [moved] = list.splice(from, 1);
+          if (!moved) return {};
+          list.splice(to, 0, moved);
+          return { h3: { ...s.h3, references: list } };
+        }),
+      clearH3References: () => set((s) => ({ h3: { ...s.h3, references: [] } })),
       updateImg2Img: (patch) => set((s) => ({ img2img: { ...s.img2img, ...patch } })),
       setMegapixels: (megapixels) => set({ megapixels }),
 
@@ -155,6 +200,7 @@ export const useStudio = create<StudioState>()(
       saveUserPreset: (label) =>
         set((s) => {
           const { seed: _seed, seedMode: _mode, width: _w, height: _h, batch: _b, ...sampling } = s.sampling[s.profile];
+          const { references: _refs, ...h3WithoutRefs } = s.h3;
           const preset: Preset = {
             id: `user-${uid()}`,
             profile: s.profile,
@@ -162,7 +208,7 @@ export const useStudio = create<StudioState>()(
             description: 'Saved from the studio',
             sampling,
             krea2: s.profile === 'krea2' ? { ...s.krea2 } : undefined,
-            h3: s.profile === 'h3' ? { ...s.h3 } : undefined,
+            h3: s.profile === 'h3' ? h3WithoutRefs : undefined,
           };
           return { userPresets: [...s.userPresets, preset] };
         }),
@@ -188,7 +234,7 @@ export const useStudio = create<StudioState>()(
                 },
                 // merged: entries made before an engine (or a field) existed don't carry its settings
                 krea2: { ...s.krea2, ...r.request.krea2 },
-                h3: { ...s.h3, ...r.request.h3 },
+                h3: { ...s.h3, ...r.request.h3, references: r.request.h3?.references ?? [] },
               }
             : {},
         ),
@@ -243,8 +289,8 @@ export const useStudio = create<StudioState>()(
     }),
     {
       name: 'comfy-studio',
-      // v7 dropped MOSS/Standard, v9 added Kandinsky SR on H3, v10 removed Realism Pro (back to Krea 2 + H3)
-      version: 10,
+      // v7 dropped MOSS/Standard, v9 added Kandinsky SR on H3, v10 removed Realism Pro, v11 added H3 multi-reference
+      version: 11,
       migrate: (persisted, from) => {
         const p = persisted as Record<string, any>;
         // v6: 4 MP became the default target size; the old Krea 2 default size moves up with it
@@ -290,6 +336,10 @@ export const useStudio = create<StudioState>()(
           delete p.loras?.realism;
           if (p.profile === 'realism') p.profile = 'h3';
           p.userPresets = (p.userPresets ?? []).filter((u: Preset) => (u.profile as string) !== 'realism');
+        }
+        // v11: H3 multi-reference image slots (<Picture 1>, <Picture 2>, ...)
+        if (from < 11) {
+          p.h3 = { ...H3_DEFAULT, ...p.h3, references: Array.isArray(p.h3?.references) ? p.h3.references : [] };
         }
         return p as StudioState;
       },

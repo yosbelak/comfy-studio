@@ -94,8 +94,9 @@ function GenInfo({ result }: { result: GenerationResult }) {
 }
 
 /** History thumbnails: a row under the canvas (phones), or a floating column at the stage's right edge (desktop). */
-export function Filmstrip({ layout = 'row' }: { layout?: 'row' | 'column' }) {
+export function Filmstrip({ layout = 'row' }: { layout?: 'row' | 'column' | 'strip' }) {
   const column = layout === 'column';
+  const compact = layout === 'strip';
   const history = useStudio((s) => s.history);
   const remove = useStudio((s) => s.removeResult);
   const clear = useStudio((s) => s.clearHistory);
@@ -143,9 +144,10 @@ export function Filmstrip({ layout = 'row' }: { layout?: 'row' | 'column' }) {
     set({ selectedId: null, compareId: null });
   };
 
+  if (compact && history.length === 0) return null;
   return (
-    <footer className={column ? 'glass pointer-events-auto flex max-h-full w-[92px] flex-col rounded-2xl' : 'shrink-0 border-t border-ink-800 bg-ink-900'}>
-      {column ? (
+    <footer className={compact ? 'glass flex max-w-full items-center gap-1 rounded-2xl p-1.5' : column ? 'glass pointer-events-auto flex max-h-full w-[92px] flex-col rounded-2xl' : 'shrink-0 border-t border-ink-800 bg-ink-900'}>
+      {compact ? null : column ? (
         <div className="flex h-9 shrink-0 items-center justify-between pl-2.5 pr-1">
           <button onClick={() => setOpen((o) => !o)} aria-expanded={open} title={open ? 'Hide history' : 'Show history'} className="flex items-center gap-1 text-[11.5px] font-medium text-ink-300 hover:text-ink-100">
             {open ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
@@ -174,8 +176,8 @@ export function Filmstrip({ layout = 'row' }: { layout?: 'row' | 'column' }) {
           )}
         </div>
       )}
-      {open && (
-        <div ref={strip} className={column ? 'flex min-h-0 flex-col gap-1.5 overflow-y-auto px-1.5 pb-1.5' : 'flex h-[112px] gap-2 overflow-x-auto px-3 pb-3'}>
+      {(open || compact) && (
+        <div ref={strip} className={compact ? 'flex h-14 min-w-0 gap-1.5 overflow-x-auto' : column ? 'flex min-h-0 flex-col gap-1.5 overflow-y-auto px-1.5 pb-1.5' : 'flex h-[112px] gap-2 overflow-x-auto px-3 pb-3'}>
           {history.length === 0 && <div className={cn('flex flex-1 items-center justify-center text-[12px] text-ink-500', column && 'px-1 py-6 text-center text-[11px]')}>{column ? 'No images yet' : 'Generated images collect here.'}</div>}
           {history.map((h) => (
             <div key={h.id} className={cn('group relative shrink-0', !column && 'h-full')}>
@@ -185,11 +187,11 @@ export function Filmstrip({ layout = 'row' }: { layout?: 'row' | 'column' }) {
                 onClick={(e) => (e.altKey ? set({ compareId: h.id === compareId ? null : h.id }) : set({ selectedId: h.id, followLive: false }))}
                 className={cn(
                   'relative block overflow-hidden border-2 bg-ink-850 transition-colors focus-visible:outline-2 focus-visible:outline-accent',
-                  column ? 'w-full rounded-xl' : 'h-full rounded-md',
+                  column ? 'w-full rounded-xl' : compact ? 'h-full rounded-lg' : 'h-full rounded-md',
                   h.id === current ? 'border-accent' : h.id === compareId ? 'border-white/70' : 'border-transparent hover:border-ink-600',
                 )}
               >
-                <Thumb image={h.images[0]} size={320} alt="" loading="lazy" className={column ? 'aspect-[4/5] w-full object-cover' : 'h-full w-auto max-w-[220px] object-cover'} />
+                <Thumb image={h.images[0]} size={320} alt="" loading="lazy" className={column ? 'aspect-[4/5] w-full object-cover' : compact ? 'h-full w-auto max-w-[96px] object-cover' : 'h-full w-auto max-w-[220px] object-cover'} />
                 <span
                   className="absolute left-1 top-1 rounded bg-black/70 px-1 py-px font-mono text-[9.5px] font-semibold opacity-0 transition-opacity group-hover:opacity-100 pointer-coarse:top-auto pointer-coarse:bottom-1 pointer-coarse:opacity-100"
                   style={{ color: badgeColor(h.badge) }}

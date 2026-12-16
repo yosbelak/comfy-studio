@@ -6,7 +6,7 @@ A creator-studio web UI that runs inside your ComfyUI server. You write a prompt
 - **LoRA stack** of any length: drag to reorder, bypass, and model/CLIP strengths from -2 to 2.
 - **Live previews** while sampling, plus step progress, ETA and the active node.
 - **Canvas:** zoom, pan and A/B split compare. One-click PNG download, SeedVR2 upscale and JSON metadata copy.
-- **Interrogate tab:** pick or paste an image and get a prompt for it from a local Qwen3.5 9B model or LM Studio VLM (Qwen3.8 27B, Qwen4 35B-A3B, JoyCaption Beta One).
+- **Interrogate tab:** pick or paste an image and get a prompt for it from a local Qwen3.5 9B model or LM Studio VLM (Qwen3.8 27B, JoyCaption Beta One).
 - **Expand tab:** turn a short idea into a full Krea 2 prompt with the same local or LM Studio model.
 - **Denoise:** run any image back through Krea 2 at a chosen strength.
 - **Preferences tab** (inside Settings on phones): the camera EXIF of the JPG copy saved with every future render. Needs the ComfyUI-DSLRExif node.

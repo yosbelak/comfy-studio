@@ -252,11 +252,22 @@ export interface RefineSettings {
   refineScale: number;
 }
 
+/** Reference picture wired into MiniMaxH3ImageConditioning as <Picture 1>, <Picture 2>, ... */
+export interface H3ReferenceSlot {
+  id: string;
+  image: ImageRef;
+  enabled: boolean;
+  /** Optional short label (e.g. "Obama") passed to the H3 Reference prompt expander. */
+  label?: string;
+}
+
 /** MiniMax H3 Image: diffusion model, Qwen3-VL 32B text encoder (CLIPLoader type minimax), H3 image VAE. */
 export interface H3Settings extends RefineSettings {
   unet: string;
   textEncoder: string;
   vae: string;
+  /** Optional multi-reference pictures (<Picture 1>, <Picture 2>, ...) anchored via H3 VAE + Qwen3-VL. */
+  references?: H3ReferenceSlot[];
   /** Optional Kandinsky ImageSR 2.0 sharpening/upscale pass after H3 (or after H3 -> Krea 2 refine). */
   kandinskySr?: boolean;
   srModel?: string;

@@ -8,7 +8,7 @@
  *            (prompt + size, gives positive and the latent) -> ConditioningZeroOut negative -> KSampler cfg 1.
  *   H3 can end in a Krea 2 refine pass (img2img over the decoded image), see buildPrompt.
  */
-import type { ApiPrompt, GenerationRequest, ImageRef, Krea2Style, LoraSlot, RefineSettings } from '@/types/comfy';
+import type { ApiPrompt, GenerationRequest, H3ReferenceSlot, ImageRef, Krea2Style, LoraSlot, RefineSettings } from '@/types/comfy';
 import { detectAnchors, insertBefore, setInputs, spliceLoraChain, validateGraph, type GraphIssue } from './workflowMutator';
 
 export const KREA2_STYLES: Record<Krea2Style, { label: string; suffix: string }> = {
@@ -23,10 +23,17 @@ export function refineOf(r: Pick<GenerationRequest, 'profile' | 'h3'>): RefineSe
   return r.profile === 'h3' && r.h3.refine ? r.h3 : null;
 }
 
+/** Active H3 multi-reference images in prompt order (<Picture 1>, <Picture 2>, ...). */
+export function activeH3References(refs?: H3ReferenceSlot[]): H3ReferenceSlot[] {
+  return (refs ?? []).filter((ref) => ref.enabled && !!ref.image?.filename);
+}
+
 export function profileBadge(req: Pick<GenerationRequest, 'profile' | 'krea2' | 'h3' | 'img2img'>): string {
   if (req.profile === 'krea2') return req.img2img ? 'K2-I2I' : req.krea2.variant === 'turbo' ? 'K2-TURBO' : 'K2-RAW';
+  const hasRefs = activeH3References(req.h3.references).length > 0;
   const sr = req.h3.kandinskySr && req.h3.srModel && req.h3.srVae ? '-SR' : '';
-  return refineOf(req) ? `H3-K2${sr}` : `H3-IMG${sr}`;
+  if (refineOf(req)) return hasRefs ? `H3-REF-K2${sr}` : `H3-K2${sr}`;
+  return hasRefs ? `H3-REF${sr}` : `H3-IMG${sr}`;
 }
 
 function today(): string {
@@ -152,7 +159,16 @@ export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
   if (r.profile === 'h3') {
     // the node takes sizes in steps of 32
     const s32 = (v: number) => Math.max(32, Math.round(v / 32) * 32);
-    g = setInputs(g, 'pos', { prompt: composePositive(r), width: s32(s.width), height: s32(s.height) });
+    const refInputs: Record<string, [string, number]> = {};
+    const refs = activeH3References(r.h3.references);
+    refs.forEach((slot, idx) => {
+      const id = `ref_${idx + 1}`;
+      const ref = slot.image;
+      const annotated = `${ref.subfolder ? `${ref.subfolder}/` : ''}${ref.filename} [${ref.type}]`;
+      g[id] = { class_type: 'LoadImage', inputs: { image: annotated }, _meta: { title: `Reference ${idx + 1} (<Picture ${idx + 1}>)` } };
+      refInputs[`images.image_${idx}`] = [id, 0];
+    });
+    g = setInputs(g, 'pos', { prompt: composePositive(r), width: s32(s.width), height: s32(s.height), ...refInputs });
     g = setInputs(g, 'latent', { amount: s.batch });
   }
   if (r.profile === 'krea2' && r.img2img?.image) {

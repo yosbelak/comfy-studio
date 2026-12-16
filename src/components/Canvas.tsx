@@ -1,5 +1,5 @@
 import * as Popover from '@radix-ui/react-popover';
-import { ArrowUpRight, Braces, Check, ChevronDown, Columns2, Download, Maximize, ScanSearch, Undo2, Wand2, X } from 'lucide-react';
+import { ArrowUpRight, Braces, Check, ChevronDown, Columns2, Download, ImagePlus, Maximize, ScanSearch, Undo2, Wand2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { cn } from '@/lib/cn';
 import type { ColorCorrection } from '@/lib/pipelines';
@@ -12,6 +12,7 @@ import { badgeColor } from './hooks';
 import { Button, FieldLabel, IconButton, Segmented, SliderField, Toggle } from './ui/primitives';
 import { copyText } from '@/lib/browser';
 import { pickForDenoise } from './DenoisePanel';
+import { addImageAsH3Reference } from './H3References';
 import { Thumb } from './Thumb';
 
 /** Space the floating chrome takes on each side of the stage, in px (all 0 on phones). */
@@ -418,6 +419,9 @@ function ExportDock({ result, compare, onDenoise }: { result: GenerationResult; 
       <UpscaleMenu result={result} />
       <Button size="sm" variant="ghost" onClick={() => (void pickForDenoise(img, result), onDenoise())} title="Open it in the Denoise tool (Krea 2)">
         <Wand2 className="size-3.5" /> <span className="max-2xl:sr-only">Denoise</span>
+      </Button>
+      <Button size="sm" variant="ghost" onClick={() => addImageAsH3Reference(img)} title="Add this image as an H3 multi-reference (<Picture N>)">
+        <ImagePlus className="size-3.5" /> <span className="max-2xl:sr-only">H3 Ref</span>
       </Button>
       <Button size="sm" variant="ghost" onClick={copyMeta}>
         <Braces className="size-3.5" /> <span className="max-2xl:sr-only">Metadata</span>

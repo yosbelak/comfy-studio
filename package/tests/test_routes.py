@@ -105,6 +105,15 @@ async def main():
         assert m(ids, "joycaption") == ids[1]
         assert m(ids[:1], "llama-joycaption-beta-one-hf-llava") is None
         assert m(ids, "qwen3.8-27b") == ids[2]
+        # Huihui Qwen4 resolves by exact modelKey OR by publisher/path without being shadowed by non-huihui qwen4
+        res = mod.qwen_llm._resolve_model_from_items
+        sample_items = [
+            {"modelKey": "qwen4-35b-a3b", "publisher": "unsloth", "path": "unsloth/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-UD-IQ4_XS.gguf", "vision": True},
+            {"modelKey": "qwen4-35b-a3b-gsq-rco", "publisher": "huihui-ai", "path": "huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF/Qwen4-35B-A3B-GSQ-RCO-Q2_K_XL-00001-of-00002.gguf", "vision": True},
+        ]
+        assert res(sample_items, "huihui-qwen4-35b-a3b-abliterated") == "qwen4-35b-a3b-gsq-rco"
+        assert res([{"modelKey": "huihui-qwen4-35b-a3b-abliterated", "vision": True}], "huihui-qwen4-35b-a3b-abliterated") == "huihui-qwen4-35b-a3b-abliterated"
+        assert res(sample_items[:1], "huihui-qwen4-35b-a3b-abliterated") == "huihui-qwen4-35b-a3b-abliterated"
     print(f"ok: /studio/ serves index + {len(assets)} assets + /studio/llm/*")
 
 
