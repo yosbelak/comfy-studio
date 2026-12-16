@@ -26,12 +26,13 @@ export function Section({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <section className={cn('border-b border-ink-800/80 px-4 py-3', className)}>
+    <section className={cn('border-b border-white/[0.06] px-4 py-3', className)}>
       <div className={cn('flex min-h-6 items-center justify-between gap-2', open && 'mb-2.5')}>
         <button
+          type="button"
           onClick={() => setOpen((o) => !o)}
           aria-expanded={open}
-          className="flex min-w-0 items-center gap-1.5 rounded text-[12.5px] font-medium text-ink-200 hover:text-ink-100 focus-visible:outline-2 focus-visible:outline-accent"
+          className="flex min-w-0 items-center gap-1.5 rounded text-[12px] font-medium tracking-tight text-ink-200 hover:text-ink-100 focus-visible:outline-2 focus-visible:outline-accent"
         >
           <ChevronDown className={cn('size-3.5 shrink-0 text-ink-500 transition-transform', !open && '-rotate-90')} />
           <h3 className="flex min-w-0 items-center gap-2 truncate">{title}</h3>

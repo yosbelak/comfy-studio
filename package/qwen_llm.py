@@ -108,12 +108,12 @@ def _resolve_model_from_items(items: list, model: str) -> str:
         key = str(it["modelKey"])
         if key.lower() == wanted:
             return key
-    # 2. Forward substring match on modelKey (e.g. "huihui-qwen4-35b-a3b-abliterated@q2_k_xl")
+    # 2. Forward substring match on modelKey (e.g. "minimax-h3-prompt-rewriter-qwen3.8-27b-ref2va-heretic@q4_k_m")
     forward = [it for it in llm_items if wanted in str(it["modelKey"]).lower()]
     if forward:
         forward.sort(key=lambda it: (not bool(it.get("vision")), len(str(it["modelKey"]))))
         return str(forward[0]["modelKey"])
-    # 3. Match against publisher / path / indexedModelIdentifier / displayName (e.g. huihui-ai/Huihui-Qwen4-35B-A3B-abliterated-GGUF/...)
+    # 3. Match against publisher / path / indexedModelIdentifier / displayName (e.g. mradermacher/...-GGUF/...)
     tokens = [t for t in re.split(r"[^a-z0-9]+", wanted) if t]
     meta_hits = []
     for it in llm_items:
@@ -273,8 +273,7 @@ def chat_completion(
         matched_model = _match_model(loaded, load_key, model)
         if not matched_model and lms and _is_loopback(endpoint):
             ctx = "8192" if "joycaption" in load_key.lower() else "16384"
-            # Qwen4 35B-A3B (e.g. Huihui abliterated Q2_K_XL): let LM Studio pick GPU offload cleanly
-            gpu = [] if "qwen4" in load_key.lower() else ["--gpu", "max"]
+            gpu = ["--gpu", "max"]
             res = subprocess.run(
                 [lms, "load", load_key, *gpu, "--context-length", ctx, "--yes"],
                 capture_output=True,
@@ -300,10 +299,7 @@ def chat_completion(
             "top_k": int(top_k),
             "max_tokens": int(max_tokens),
         }
-        if "qwen4" in target_model.lower():
-            # LM Studio ignores enable_thinking for Qwen4; its template reads reasoning_effort instead
-            payload["reasoning_effort"] = "none"
-        elif "qwen" in target_model.lower():
+        if "qwen" in target_model.lower():
             payload["chat_template_kwargs"] = {"enable_thinking": False}
 
         try:

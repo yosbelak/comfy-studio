@@ -1,11 +1,11 @@
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowDownToLine, ClipboardPaste, FileText, ImagePlus, Maximize2, Minimize2, Minus, Play, RotateCcw, Sparkles, Square, Trash2, Upload, X } from 'lucide-react';
+import * as Popover from '@radix-ui/react-popover';
+import { ArrowDownToLine, ClipboardPaste, Ellipsis, FileText, ImagePlus, Maximize2, Minimize2, Minus, Play, RotateCcw, Sparkles, Square, Trash2, Upload, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { cn } from '@/lib/cn';
-import { activeH3References, composePositive } from '@/lib/pipelines';
+import { activeH3References } from '@/lib/pipelines';
 import { detectSplitMode, looksNumbered, parsePromptText, type PromptSplitMode } from '@/lib/promptFile';
-import { estimateTokens } from '@/lib/text';
 import { useExpand } from '@/services/expand';
 import { cancelAll, generate, generateBatch } from '@/services/generation';
 import { useRuntime, useStudio } from '@/store/studio';
@@ -61,12 +61,11 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
   const variant = useStudio((s) => s.krea2.variant);
   const h3 = useStudio((s) => s.h3);
   const { width, height, batch } = useStudio((s) => s.sampling[s.profile]);
-  const extras = useStudio((s) => composePositive(s.buildRequest()).length - s.positive.trim().length);
   const activeRefCount = activeH3References(h3.references).length;
   const pipelineSummary =
     profile === 'krea2'
       ? `K2 ${variant === 'turbo' ? 'Turbo' : 'RAW'}`
-      : [activeRefCount > 0 ? `H3 + ${activeRefCount} ref${activeRefCount === 1 ? '' : 's'}` : 'H3', h3.refine && 'K2', h3.kandinskySr && `SR ${h3.srScale ?? '2x'}`]
+      : [activeRefCount > 0 ? `H3 · ${activeRefCount} ref${activeRefCount === 1 ? '' : 's'}` : 'H3', h3.refine && 'K2', h3.kandinskySr && `SR ${h3.srScale ?? '2x'}`]
           .filter(Boolean)
           .join(' → ');
   const jobs = useRuntime((s) => s.jobs);
@@ -143,7 +142,6 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
   const mine = Object.values(jobs).filter((j) => j.status === 'queued' || j.status === 'running');
   const offline = connection !== 'open';
   const negIgnored = cfg <= 1 || profile === 'h3' || (profile === 'krea2' && variant === 'turbo');
-  const tokens = estimateTokens(positive);
 
   const run = async () => {
     setBusy(true);
@@ -198,10 +196,10 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
             <PromptBox
               which="positive"
               label="Prompt"
-              rows={expandedBox ? 10 : 3}
+              rows={expandedBox ? 9 : 2}
               bare
               autoGrow
-              maxHeightPx={expandedBox ? 420 : 190}
+              maxHeightPx={expandedBox ? 400 : 160}
               budget={4096}
             />
           </div>
@@ -255,9 +253,6 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
               )}
             </Chip>
           )}
-          <Chip active={showNeg} onClick={() => setShowNeg((v) => !v)} title={negIgnored ? 'Unused at cfg 1 / with zeroed negatives' : undefined}>
-            <Minus className="size-3.5" /> Negative
-          </Chip>
           <Chip
             disabled={!positive.trim()}
             onClick={() => (useExpand.setState({ seed: positive }), onTool('expand'))}
@@ -272,19 +267,42 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
             <Sparkles className="size-3.5" /> Expand
           </Chip>
 
-          <Dialog.Root open={txtOpen} onOpenChange={setTxtOpen}>
-            <Dialog.Trigger asChild>
-              <Chip
-                active={txtOpen || activePrompts.length > 0}
-                title="Import, paste, or drop a generated .txt prompt list to preview and batch-queue"
-              >
-                <FileText className="size-3.5" />
-                <span>.txt</span>
+          <Popover.Root>
+            <Popover.Trigger asChild>
+              <Chip active={showNeg || activePrompts.length > 0} title="Negative prompt & .txt batch queue">
+                <Ellipsis className="size-3.5" />
                 {activePrompts.length > 0 && (
                   <span className="rounded bg-white/15 px-1 py-px font-mono text-[10px] text-ink-100">{activePrompts.length}</span>
                 )}
               </Chip>
-            </Dialog.Trigger>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content side="top" align="start" sideOffset={8} className="glass z-50 w-52 space-y-1 rounded-xl p-1.5 shadow-2xl">
+                <button
+                  type="button"
+                  onClick={() => setShowNeg((v) => !v)}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12px] text-ink-200 hover:bg-white/[0.06]"
+                >
+                  <span className="flex items-center gap-2">
+                    <Minus className="size-3.5 text-ink-400" /> Negative prompt
+                  </span>
+                  <span className="font-mono text-[10.5px] text-ink-500">{showNeg ? 'on' : negIgnored ? 'unused' : 'off'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTxtOpen(true)}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12px] text-ink-200 hover:bg-white/[0.06]"
+                >
+                  <span className="flex items-center gap-2">
+                    <FileText className="size-3.5 text-ink-400" /> Batch from .txt
+                  </span>
+                  {activePrompts.length > 0 && <span className="font-mono text-[10.5px] text-ink-300">{activePrompts.length}</span>}
+                </button>
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+
+          <Dialog.Root open={txtOpen} onOpenChange={setTxtOpen}>
             <Dialog.Portal>
               <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm" />
               <Dialog.Content
@@ -514,22 +532,17 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
             </Dialog.Portal>
           </Dialog.Root>
 
-          <Chip onClick={() => onTool('settings')} title="Active pipeline — click to open Settings">
+          <Chip onClick={() => onTool('settings')} title="Active pipeline and dimensions — click to open Settings" className="max-sm:hidden">
             <span className="size-1.5 shrink-0 rounded-full" style={{ background: PROFILE_META[profile].color }} />
             <span className="font-mono text-[11px]">{pipelineSummary}</span>
-          </Chip>
-          <Chip onClick={() => onTool('settings')} title="Size and batch are in Settings → Dimensions">
-            <Maximize2 className="size-3.5" />
-            <span className="font-mono text-[11.5px]">
+            <span className="text-ink-500">·</span>
+            <span className="font-mono text-[11px] text-ink-400">
               {width}×{height}
               {batch > 1 ? ` ×${batch}` : ''}
             </span>
           </Chip>
           <span className="ml-auto flex items-center gap-1.5">
-            <span className="font-mono text-[11px] text-ink-500 max-sm:hidden" title={extras > 2 ? `+${extras} characters added at submit (caption / style)` : undefined}>
-              {tokens} tok{extras > 2 ? ` +${extras}` : ''}
-            </span>
-            <NumberInput value={count} onChange={(c) => setCount(Math.max(1, Math.min(32, Math.round(c))))} min={1} max={32} className="h-8 w-11 text-center pointer-coarse:h-10" aria-label="Runs to queue" />
+            <NumberInput value={count} onChange={(c) => setCount(Math.max(1, Math.min(32, Math.round(c))))} min={1} max={32} className="h-8 w-10 text-center pointer-coarse:h-10" aria-label="Runs to queue" />
             {mine.length > 0 && (
               <Tip label="Interrupt the running job and drop the studio's queued jobs (Esc)">
                 <Button variant="ghost" className="size-8 px-0 pointer-coarse:size-10" onClick={cancelAll} aria-label="Cancel">

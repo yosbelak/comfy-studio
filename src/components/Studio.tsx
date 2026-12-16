@@ -26,8 +26,7 @@ import { Gallery } from './Gallery';
 import { useIsMobile, useMediaQuery } from './hooks';
 import { InterrogatePanel } from './InterrogatePanel';
 import { PreferencesPanel } from './PreferencesPanel';
-import { EnginePills, EngineSettings, PresetList } from './LeftSidebar';
-import { DimensionsPanel, LoraStack, SamplingPanel } from './RightDeck';
+import { EnginePills, EngineSettings } from './LeftSidebar';
 import { Button, IconButton, Tip } from './ui/primitives';
 
 export default function Studio() {
@@ -51,12 +50,14 @@ export default function Studio() {
 
   const mobile = useIsMobile();
   const desk = useDesktop();
+  const [view, setView] = useState<'canvas' | 'gallery'>('canvas');
+  const [prefsOpen, setPrefsOpen] = useState(false);
   return (
     <RTooltip.Provider>
       <div className="relative flex h-dvh flex-col bg-ink-950">
-        <TopBar desk={desk} floating={!mobile} />
+        <TopBar desk={desk} floating={!mobile} view={view} setView={setView} onOpenPrefs={() => setPrefsOpen(true)} />
         {desk.launch && <Welcome launch={desk.launch} refresh={desk.refresh} />}
-        {mobile ? <MobileViews /> : <DesktopShell />}
+        {mobile ? <MobileViews /> : <DesktopShell view={view} setView={setView} prefsOpen={prefsOpen} setPrefsOpen={setPrefsOpen} />}
         <Toast />
       </div>
     </RTooltip.Provider>
@@ -65,24 +66,14 @@ export default function Studio() {
 
 const TOOLS: { id: Tool; label: string; icon: typeof Cpu }[] = [
   { id: 'settings', label: 'Settings', icon: SlidersHorizontal },
-  { id: 'denoise', label: 'Denoise', icon: Wand2 },
-  { id: 'interrogate', label: 'Interrogate', icon: ScanText },
   { id: 'expand', label: 'Expand', icon: Sparkles },
-  { id: 'preferences', label: 'Preferences', icon: Settings2 },
+  { id: 'interrogate', label: 'Interrogate', icon: ScanText },
+  { id: 'denoise', label: 'Denoise', icon: Wand2 },
 ];
 
-/** Everything the settings drawer holds, in working order. */
+/** Everything the settings drawer holds, ordered from simple (Presets, Size) to advanced (Models & Sampling). */
 function SettingsContent() {
-  return (
-    <>
-      <EngineSettings />
-      {/* the current engine's own LoRAs; Krea 2 refine has its list in the refine panel */}
-      <LoraStack />
-      <SamplingPanel />
-      <DimensionsPanel />
-      <PresetList />
-    </>
-  );
+  return <EngineSettings />;
 }
 
 function ToolContent({ tool }: { tool: Tool }) {
@@ -116,20 +107,39 @@ const CARD = 340;
  * the tool rail with the open tool's card (left), the history column (right) and the prompt dock (bottom).
  * From 1280 px the image is fitted beside the open card; below that the card floats over it.
  */
-function DesktopShell() {
+function DesktopShell({
+  view,
+  setView,
+  prefsOpen,
+  setPrefsOpen,
+}: {
+  view: 'canvas' | 'gallery';
+  setView: (v: 'canvas' | 'gallery') => void;
+  prefsOpen: boolean;
+  setPrefsOpen: (v: boolean) => void;
+}) {
   const wide = useMediaQuery('(min-width: 1280px)');
   const [tool, setTool] = useState<Tool | null>(() => (matchMedia('(min-width: 1280px)').matches ? 'settings' : null));
-  const [view, setView] = useState<'canvas' | 'gallery'>('canvas');
   const [dock, dockH] = useHeight(140);
-  const toggle = (t: Tool) => setTool((cur) => (cur === t ? null : t));
-  const openDenoise = () => (setTool('denoise'), setView('canvas'));
-  const inset: Inset = { t: TOP, r: view === 'canvas' ? 12 + 92 + 12 : 16, b: Math.min(dockH + 4, 240), l: 12 + RAIL + (tool && wide ? 8 + CARD : 0) + 12 };
+  const toggle = (t: Tool) => (setPrefsOpen(false), setTool((cur) => (cur === t ? null : t)));
+  const openTool = (t: Tool) => {
+    if (t === 'preferences') {
+      setPrefsOpen(true);
+      setTool(null);
+    } else {
+      setPrefsOpen(false);
+      setTool(t);
+    }
+  };
+  const openDenoise = () => (setPrefsOpen(false), setTool('denoise'), setView('canvas'));
+  const panelOpen = !!tool || prefsOpen;
+  const inset: Inset = { t: TOP, r: view === 'canvas' ? 12 + 92 + 12 : 16, b: Math.min(dockH + 4, 240), l: 12 + RAIL + (panelOpen && wide ? 8 + CARD : 0) + 12 };
   const railBtn = (on: boolean) =>
     cn(
       'flex size-10 items-center justify-center rounded-xl transition-colors focus-visible:outline-2 focus-visible:outline-accent',
       on ? 'bg-white/12 text-ink-100' : 'text-ink-400 hover:bg-white/6 hover:text-ink-200',
     );
-  const current = TOOLS.find((t) => t.id === tool);
+  const current = prefsOpen ? { id: 'preferences' as Tool, label: 'Preferences', icon: Settings2 } : TOOLS.find((t) => t.id === tool);
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden">
       <div className="absolute inset-0 flex">
@@ -140,36 +150,25 @@ function DesktopShell() {
         <nav aria-label="Tools" className="glass pointer-events-auto flex flex-col items-center gap-1 self-start rounded-2xl p-1.5" style={{ width: RAIL }}>
           {TOOLS.map(({ id, label, icon: Icon }) => (
             <Tip key={id} label={label} side="right">
-              <button aria-label={label} aria-pressed={tool === id} onClick={() => toggle(id)} className={railBtn(tool === id)}>
+              <button aria-label={label} aria-pressed={!prefsOpen && tool === id} onClick={() => toggle(id)} className={railBtn(!prefsOpen && tool === id)}>
                 <Icon className="size-[18px]" />
               </button>
             </Tip>
           ))}
-          <span className="my-1 h-px w-6 bg-white/10" />
-          <Tip label="Canvas" side="right">
-            <button aria-label="Canvas" aria-pressed={view === 'canvas'} onClick={() => setView('canvas')} className={railBtn(view === 'canvas')}>
-              <ImageIcon className="size-[18px]" />
-            </button>
-          </Tip>
-          <Tip label="Library" side="right">
-            <button aria-label="Library" aria-pressed={view === 'gallery'} onClick={() => setView('gallery')} className={railBtn(view === 'gallery')}>
-              <LayoutGrid className="size-[18px]" />
-            </button>
-          </Tip>
         </nav>
-        {tool && current && (
+        {panelOpen && current && (
           <aside aria-label={current.label} className="glass pointer-events-auto flex flex-col overflow-hidden rounded-2xl" style={{ width: CARD }}>
             <div className="flex h-11 shrink-0 items-center justify-between border-b border-white/[0.06] pl-4 pr-2">
               <h2 className="flex items-center gap-2 text-[13px] font-semibold">
                 <current.icon className="size-4 text-ink-400" />
                 {current.label}
               </h2>
-              <IconButton label="Close panel" onClick={() => setTool(null)}>
+              <IconButton label="Close panel" onClick={() => (setTool(null), setPrefsOpen(false))}>
                 <X className="size-4" />
               </IconButton>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              <ToolContent tool={tool} />
+              <ToolContent tool={current.id} />
             </div>
           </aside>
         )}
@@ -185,7 +184,7 @@ function DesktopShell() {
       <div ref={dock} className="pointer-events-none absolute bottom-0 z-20 flex flex-col items-center gap-2" style={{ left: inset.l - 16, right: inset.r - 16 }}>
         {view === 'canvas' && <ImageActions onDenoise={openDenoise} />}
         <div className="pointer-events-auto w-full">
-          <Composer onTool={setTool} onGenerate={() => setView('canvas')} />
+          <Composer onTool={openTool} onGenerate={() => setView('canvas')} />
         </div>
       </div>
     </div>
@@ -267,7 +266,19 @@ function useDesktop(): Desktop {
   return { server, launch, refresh };
 }
 
-function TopBar({ desk: { server, launch, refresh }, floating }: { desk: Desktop; floating: boolean }) {
+function TopBar({
+  desk: { server, launch, refresh },
+  floating,
+  view,
+  setView,
+  onOpenPrefs,
+}: {
+  desk: Desktop;
+  floating: boolean;
+  view: 'canvas' | 'gallery';
+  setView: (v: 'canvas' | 'gallery') => void;
+  onOpenPrefs: () => void;
+}) {
   const connection = useRuntime((s) => s.connection);
   const infoError = useRuntime((s) => s.objectInfoError);
   const [vram, setVram] = useState<{ used: number; total: number; name: string } | null>(null);
@@ -302,7 +313,7 @@ function TopBar({ desk: { server, launch, refresh }, floating }: { desk: Desktop
         floating ? 'pointer-events-none absolute inset-x-0 top-0 z-30 h-[60px] bg-gradient-to-b from-ink-950/80 to-transparent px-3 [&>*]:pointer-events-auto' : 'border-b border-ink-800 bg-ink-950 [&>*]:h-11',
       )}
     >
-      <div className="flex min-w-0 items-center gap-3">
+      <div className="flex min-w-0 items-center gap-2.5">
         <span className="flex shrink-0 items-center gap-2 text-[13.5px] font-semibold tracking-tight">
           <span className="flex size-7 items-center justify-center rounded-[9px] bg-ink-100 text-ink-950 max-md:hidden">
             <Wand2 className="size-3.5" />
@@ -311,17 +322,41 @@ function TopBar({ desk: { server, launch, refresh }, floating }: { desk: Desktop
             Comfy<span className="text-ink-400">Studio</span>
           </span>
         </span>
-        <span className="font-mono text-[10.5px] text-ink-500 max-lg:hidden">v{__APP_VERSION__}</span>
-        <EnginePills className="ml-2 max-md:hidden" />
+        <EnginePills className="ml-1 max-md:hidden" />
       </div>
-      <div className={cn('flex items-center gap-3 max-md:gap-1', floating && 'glass h-10 rounded-xl pl-3 pr-1')}>
-        {infoError && <span className="max-w-80 truncate text-[11.5px] text-danger max-md:hidden" title={infoError}>object_info: {infoError}</span>}
+      {floating && (
+        <div role="tablist" aria-label="View" className="glass flex items-center gap-0.5 rounded-xl p-1 max-md:hidden">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'canvas'}
+            onClick={() => setView('canvas')}
+            className={cn(
+              'flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium transition-colors',
+              view === 'canvas' ? 'bg-white/10 text-ink-100' : 'text-ink-400 hover:text-ink-200',
+            )}
+          >
+            <ImageIcon className="size-3.5" /> Canvas
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'gallery'}
+            onClick={() => setView('gallery')}
+            className={cn(
+              'flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium transition-colors',
+              view === 'gallery' ? 'bg-white/10 text-ink-100' : 'text-ink-400 hover:text-ink-200',
+            )}
+          >
+            <LayoutGrid className="size-3.5" /> Library
+          </button>
+        </div>
+      )}
+      <div className={cn('flex items-center gap-2 max-md:gap-1', floating && 'glass h-9 rounded-xl pl-2.5 pr-1')}>
+        {infoError && <span className="max-w-64 truncate text-[11px] text-danger max-md:hidden" title={infoError}>object_info: {infoError}</span>}
         {vram && (
-          <span className="flex items-center gap-2 whitespace-nowrap font-mono text-[11px] text-ink-400 max-md:mr-1" title={vram.name}>
-            <Cpu className="size-3.5 max-md:hidden" />
-            <span className="relative h-1.5 w-20 overflow-hidden rounded-full bg-ink-700 max-md:hidden">
-              <span className="absolute inset-y-0 left-0 rounded-full bg-ink-300" style={{ width: `${(vram.used / vram.total) * 100}%` }} />
-            </span>
+          <span className="flex items-center gap-1.5 whitespace-nowrap font-mono text-[11px] text-ink-400 max-md:mr-1" title={vram.name}>
+            <Cpu className="size-3 max-md:hidden" />
             {(vram.used / 2 ** 30).toFixed(1)}/{(vram.total / 2 ** 30).toFixed(0)} GB
           </span>
         )}
@@ -335,7 +370,7 @@ function TopBar({ desk: { server, launch, refresh }, floating }: { desk: Desktop
           <Trash className="size-3.5" />
         </IconButton>
         <IconButton
-          label="Refresh models (object_info)"
+          label="Refresh models"
           onClick={async () => {
             setRefreshing(true);
             await loadObjectInfo(true);
@@ -344,6 +379,11 @@ function TopBar({ desk: { server, launch, refresh }, floating }: { desk: Desktop
         >
           <RefreshCw className={cn('size-3.5', refreshing && 'animate-spin')} />
         </IconButton>
+        {floating && (
+          <IconButton label="Preferences (Camera EXIF)" onClick={onOpenPrefs} className="max-md:hidden">
+            <Settings2 className="size-3.5" />
+          </IconButton>
+        )}
         {server !== null ? (
           <ServerPicker
             server={server}

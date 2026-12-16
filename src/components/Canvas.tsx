@@ -1,5 +1,5 @@
 import * as Popover from '@radix-ui/react-popover';
-import { ArrowUpRight, Braces, Check, ChevronDown, Columns2, Download, ImagePlus, Maximize, ScanSearch, Undo2, Wand2, X } from 'lucide-react';
+import { ArrowUpRight, Braces, Check, ChevronDown, Columns2, Download, Ellipsis, ImagePlus, Maximize, ScanSearch, Undo2, Wand2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { cn } from '@/lib/cn';
 import type { ColorCorrection } from '@/lib/pipelines';
@@ -221,7 +221,7 @@ function Viewport({ src, compareSrc, live, inset }: { src?: string; compareSrc?:
           )}
         </div>
       </div>
-      <div className="glass absolute flex items-center gap-1 rounded-xl p-1 max-md:hidden" style={{ right: inset.r + 4, top: inset.t + 4 }}>
+      <div className="glass absolute flex items-center gap-1 rounded-xl p-1 opacity-55 transition-opacity hover:opacity-100 max-md:hidden" style={{ right: inset.r + 4, top: inset.t + 4 }}>
         <IconButton label="Fit (double-click toggles 1:1)" onClick={() => setView(null)}>
           <Maximize className="size-3.5" />
         </IconButton>
@@ -407,37 +407,65 @@ function ExportDock({ result, compare, onDenoise }: { result: GenerationResult; 
   return (
     <div className="glass pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-xl p-1">
       <span className="px-2 font-mono text-[10.5px] font-semibold" style={{ color: badgeColor(result.badge) }}>
-        [{result.badge}]
+        {result.badge}
       </span>
-      <span className="pr-2 font-mono text-[11px] text-ink-500 max-2xl:hidden">
-        seed {result.request.sampling.seed} · {(result.durationMs / 1000).toFixed(1)} s
-      </span>
-      <div className="mx-0.5 h-5 w-px bg-ink-700" />
+      <div className="mx-0.5 h-4 w-px bg-white/10" />
       <Button size="sm" variant="ghost" onClick={download}>
-        <Download className="size-3.5" /> <span className="max-2xl:sr-only">PNG</span>
+        <Download className="size-3.5" /> <span className="max-xl:sr-only">Save</span>
       </Button>
       <UpscaleMenu result={result} />
-      <Button size="sm" variant="ghost" onClick={() => (void pickForDenoise(img, result), onDenoise())} title="Open it in the Denoise tool (Krea 2)">
-        <Wand2 className="size-3.5" /> <span className="max-2xl:sr-only">Denoise</span>
-      </Button>
       <Button size="sm" variant="ghost" onClick={() => addImageAsH3Reference(img)} title="Add this image as an H3 multi-reference (<Picture N>)">
-        <ImagePlus className="size-3.5" /> <span className="max-2xl:sr-only">H3 Ref</span>
+        <ImagePlus className="size-3.5" /> <span className="max-xl:sr-only">H3 Ref</span>
       </Button>
-      <Button size="sm" variant="ghost" onClick={copyMeta}>
-        <Braces className="size-3.5" /> <span className="max-2xl:sr-only">Metadata</span>
-      </Button>
-      <IconButton label="Reuse these settings (seed fixed)" onClick={() => (restore(result), notify('info', 'Settings restored from this image'))}>
-        <Undo2 className="size-3.5" />
-      </IconButton>
-      {compare ? (
+      {compare && (
         <IconButton label="Close A/B compare" onClick={() => setRt({ compareId: null })}>
           <X className="size-3.5" />
         </IconButton>
-      ) : (
-        <IconButton label="Pin as B for A/B compare (or Alt+click a thumbnail)" onClick={() => setRt({ compareId: result.id })}>
-          <Columns2 className="size-3.5" />
-        </IconButton>
       )}
+      <Popover.Root>
+        <Popover.Trigger asChild>
+          <IconButton label="More actions">
+            <Ellipsis className="size-3.5" />
+          </IconButton>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content side="top" align="end" sideOffset={8} className="glass z-50 w-52 space-y-0.5 rounded-xl p-1.5 shadow-2xl">
+            <div className="px-2.5 py-1.5 font-mono text-[10.5px] text-ink-500">
+              seed {result.request.sampling.seed} · {(result.durationMs / 1000).toFixed(1)} s
+            </div>
+            <button
+              type="button"
+              onClick={() => (void pickForDenoise(img, result), onDenoise())}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-white/[0.06]"
+            >
+              <Wand2 className="size-3.5 text-ink-400" /> Denoise with Krea 2
+            </button>
+            <button
+              type="button"
+              onClick={() => (restore(result), notify('info', 'Settings restored from this image'))}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-white/[0.06]"
+            >
+              <Undo2 className="size-3.5 text-ink-400" /> Reuse settings
+            </button>
+            {!compare && (
+              <button
+                type="button"
+                onClick={() => setRt({ compareId: result.id })}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-white/[0.06]"
+              >
+                <Columns2 className="size-3.5 text-ink-400" /> Pin for A/B compare
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={copyMeta}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-white/[0.06]"
+            >
+              <Braces className="size-3.5 text-ink-400" /> Copy metadata JSON
+            </button>
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
     </div>
   );
 }
