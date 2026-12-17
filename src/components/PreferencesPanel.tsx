@@ -21,10 +21,10 @@ export function PreferencesPanel() {
     <Section title="Camera EXIF" className="border-b-0">
       <div className="space-y-3">
         <p className="text-[11.5px] leading-snug text-ink-500">
-          Each render is also saved as a JPG carrying these camera details. Changes apply to images generated from now on; files already saved keep theirs.
+          When enabled, each render saves a single JPG carrying both these camera EXIF details and ComfyUI generation metadata (instead of PNG). Turn off to save plain PNGs.
         </p>
-        {!hasNode && <p className="text-[11.5px] text-danger">This ComfyUI has no Save Image (DSLR EXIF) node, so no JPG copy is saved.</p>}
-        <Toggle checked={p.enabled} onChange={(enabled) => set({ enabled })} disabled={!hasNode} label="Save a JPG with camera EXIF" />
+        {!hasNode && <p className="text-[11.5px] text-danger">This ComfyUI has no Save Image (DSLR EXIF) node, so renders save as PNG.</p>}
+        <Toggle checked={p.enabled} onChange={(enabled) => set({ enabled })} disabled={!hasNode} label="Save as single JPG with camera EXIF" />
 
         <fieldset disabled={off} className="space-y-3 disabled:opacity-50">
           <div>

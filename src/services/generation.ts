@@ -95,7 +95,6 @@ export function initGeneration(): () => void {
       rt().patchJob(d.prompt_id, { value: d.value, max: d.max, stepMs, lastStepAt: now, stages });
     }),
     track('executed', (d) => {
-      if (String(d.node).endsWith('_exif')) return; // the JPG twin of a PNG already in the results
       const meta = pending.get(d.prompt_id);
       if (!meta) return;
       const imgs = (d.output.images ?? []).filter((i) => i.type === 'output');
@@ -212,7 +211,7 @@ function nextSeed(profile: ProfileId): number {
   return seed;
 }
 
-/** Every SaveImage also writes a JPG with the camera EXIF from Preferences (ComfyUI-DSLRExif). Skipped when turned off there or the server lacks the node. */
+/** When Camera EXIF is on and ComfyUI-DSLRExif is installed, replace each SaveImage with SaveImageDSLRExif so every render writes one JPG carrying both DSLR EXIF and ComfyUI metadata. */
 function withDslrExif(prompt: ApiPrompt): ApiPrompt {
   const info = useRuntime.getState().objectInfo;
   const prefs = useExif.getState();
@@ -221,10 +220,10 @@ function withDslrExif(prompt: ApiPrompt): ApiPrompt {
   const out = { ...prompt };
   for (const [id, n] of Object.entries(prompt)) {
     if (n.class_type !== 'SaveImage') continue;
-    out[`${id}_exif`] = {
+    out[id] = {
       class_type: 'SaveImageDSLRExif',
       inputs: { images: n.inputs.images, ...exif, filename_prefix: n.inputs.filename_prefix },
-      _meta: { title: 'DSLR EXIF JPG' },
+      _meta: { title: 'Save Image (DSLR EXIF)' },
     };
   }
   return out;
