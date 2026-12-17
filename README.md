@@ -4,157 +4,147 @@
 
 # Comfy Studio
 
-**A prompt-first image studio for ComfyUI.** Write a prompt, stack LoRAs, press Generate. No node graph.
+**A calm, prompt-first image studio for ComfyUI.**  
+Pick an engine, choose a benchmarked preset, drop references or LoRAs, and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd>. No node graph required.
 
-**ComfyUI node · Windows desktop app · Phones**
+<p>
+  <img src="https://img.shields.io/badge/ComfyUI-Custom_Node-7c6cff?style=flat-square&logo=python&logoColor=white" alt="ComfyUI Custom Node">
+  <img src="https://img.shields.io/badge/Engines-Krea_2_%7C_MiniMax_H3-38bdf8?style=flat-square" alt="Krea 2 and MiniMax H3">
+  <img src="https://img.shields.io/badge/Upscale-Kandinsky_SR_2.0-10b981?style=flat-square" alt="Kandinsky ImageSR 2.0">
+  <img src="https://img.shields.io/badge/React_19-Tauri_2-3178c6?style=flat-square&logo=react&logoColor=white" alt="React 19 + Tauri 2">
+  <img src="https://img.shields.io/badge/Tested-RTX_3090_24GB-76b900?style=flat-square&logo=nvidia&logoColor=white" alt="RTX 3090 24GB">
+</p>
 
-[**Download**](https://github.com/yosbelak/comfy-studio/releases/latest) · [Install](#install) · [Features](#features) · [Development](#run)
+**ComfyUI Custom Node · Windows Desktop App · Phones & Tablets**
 
-<img src="docs/screenshots/studio.webp" alt="Comfy Studio: an H3 Image render on the canvas, with its prompt in the composer underneath" width="100%">
+[**Download**](https://github.com/yosbelak/comfy-studio/releases/latest) · [Features](#features) · [Presets (RTX 3090)](#built-in-presets-rtx-3090-24-gb) · [Screenshots](#screenshots) · [Install](#install) · [Shortcuts](#shortcuts) · [Development](#development)
+
+<br>
+
+<img src="docs/screenshots/studio.webp" alt="Comfy Studio: decluttered H3 Image workspace with Kandinsky SR 2.0 editorial render on canvas, preset cards, and filmstrip" width="100%">
+
+<sub>Decluttered <b>H3 Image</b> workspace — <b>Crisp 4 MP · Kandinsky 2x</b> preset on canvas, one-click presets on the left, and live filmstrip on the right.</sub>
 
 </div>
 
+---
+
 ## Features
 
-- **Two engines:** Krea 2 (RAW and Turbo) and MiniMax H3 Image at 4 MP (with optional Krea 2 refine and Kandinsky ImageSR 2.0).
-- **LoRA stack** of any length: drag to reorder, bypass, set model and CLIP strength.
-- **Live previews** while it samples, with step progress, ETA and per-step timings saved with each image.
-- **Canvas:** zoom, pan, A/B split compare, PNG download, SeedVR2 upscale, copy the JSON metadata.
-- **Denoise:** run any image back through Krea 2 at a chosen strength, with a prompt written from the image.
-- **Interrogate:** get a prompt from any picture with a local Qwen3.5 9B.
-- **Expand:** turn a few words into a full cinematic Krea 2 prompt with the same local model.
-- **Library:** every render in one grid, kept with its prompt and settings.
-- **Preferences:** the camera EXIF (camera and lens, ISO, shutter, aperture, focal length, artist) written into the JPG copy of future renders.
+| | Capability | Details |
+| :---: | :--- | :--- |
+| **1** | **Two Flagship Engines** | **Krea 2** (Turbo & RAW) and **MiniMax H3 Image** at 4 MP, with optional **Krea 2 skin/detail refine** and **Kandinsky ImageSR 2.0** (2× / 4× supersampling). |
+| **2** | **H3 Multi-Reference (Zero-LoRA)** | Drop multiple subject photos (`<Picture 1>`, `<Picture 2>`, …) directly into **References** to composite identities with zero LoRA training — plus **Reference Lock · H3 → Kandinsky 2x** for zero face drift. |
+| **3** | **Benchmarked One-Click Presets** | Built-in RTX 3090 presets for rapid drafts, everyday keepers, zero-LoRA reference lock, crisp 4 MP supersampling, and 16 MP print-grade masters — plus custom user presets. |
+| **4** | **AI Expand & Interrogate** | Expand a few words into a full cinematic Krea 2 or structured H3 Multi-Reference prompt, or interrogate any image with local **Qwen3.5 9B**. |
+| **5** | **Canvas, A/B Split & Denoise** | Zoom, pan, Alt-click A/B split compare, live per-step previews + timings, one-click **SeedVR2** upscale, **Denoise** img2img pass, and **Send to H3 Ref**. |
+| **6** | **LoRA Stack & DSLR EXIF** | Drag-to-reorder LoRA stack with per-slot bypass and strength, plus automatic camera EXIF metadata written into saved JPG copies. |
+| **7** | **Library & Multi-Device** | Full render library with Favorites, Reuse, and bulk delete. Runs as a ComfyUI node (`/studio/`), standalone Windows Tauri desktop app, or installable phone/tablet web app. |
+
+---
+
+## Built-in Presets (RTX 3090 24 GB)
+
+| Engine | Preset | Time (warm) | Output | Best For |
+| :--- | :--- | :---: | :---: | :--- |
+| **Krea 2** | **Default · Turbo 8** | `~15 s` | `2 MP` | Best speed/realism balance for everyday Krea 2 renders |
+| **Krea 2** | **Fast drafts · 4-step LoRA** | `~10 s` | `2 MP` | Rapid prompt & composition iteration |
+| **Krea 2** | **RAW · Quality** | `32 st` | Custom | Base non-distilled checkpoints with real negative prompt (CFG 4) |
+| **H3 Image** | **Editorial · 4 MP** | `~11 s` | `4 MP` | Fast film look & strong framing for iterating compositions |
+| **H3 Image** | **Reference Lock · H3 → Kandinsky 2x** | `~26 s` | `4 MP` | Zero-LoRA multi-reference likeness lock (no Krea 2 repaint drift) |
+| **H3 Image** | **Keeper · H3 → Krea 2** | `~31 s` | `4 MP` | Everyday keepers with Krea 2 skin & texture refinement |
+| **H3 Image** | **Crisp 4 MP · Kandinsky 2x** | `~55 s` | `4 MP` | **Benchmark winner** — 4→16 MP supersampling (2.47× sharper), downsized to 4 MP |
+| **H3 Image** | **Master 16 MP · Kandinsky 2x** | `~55 s` | `16 MP` | Print-grade native 16 MP at creativity 4 (lifelike 1:1 skin pores) |
+
+---
+
+## Screenshots
 
 <table>
   <tr>
-    <td width="68%"><img src="docs/screenshots/expand.webp" alt="Expand panel turning a short seed into a full prompt"><p align="center"><sub><b>Expand</b>: a few words become one full prompt, rendered here on H3 Image</sub></p></td>
-    <td width="32%"><img src="docs/screenshots/mobile.webp" alt="Comfy Studio on a phone"><p align="center"><sub><b>Phone</b>: the same studio, installable to the home screen</sub></p></td>
+    <td width="68%">
+      <img src="docs/screenshots/expand.webp" alt="Expand tool turning a short idea into a full structured prompt">
+      <p align="center"><sub><b>Expand</b> — turn a short idea into a full Krea 2 or H3 Multi-Reference prompt locally</sub></p>
+    </td>
+    <td width="32%">
+      <img src="docs/screenshots/mobile.webp" alt="Comfy Studio on a phone">
+      <p align="center"><sub><b>Phone</b> — responsive &amp; installable to home screen</sub></p>
+    </td>
   </tr>
 </table>
 
-<p align="center"><img src="docs/screenshots/library.webp" alt="Library grid of H3 Image renders" width="100%"><br><sub><b>Library</b>: every render, kept with its prompt and settings. All screenshots: H3 Image, Editorial 4 MP preset.</sub></p>
+<p align="center">
+  <img src="docs/screenshots/library.webp" alt="Library grid of H3 Image and Kandinsky SR 2.0 renders" width="100%"><br>
+  <sub><b>Library</b> — every render stored with its prompt, timings, and settings; includes Favorites &amp; bulk selection.</sub>
+</p>
+
+---
 
 ## Install
 
-Pick one. All three are the same app.
+Pick one — all three run the exact same studio.
 
-| | How |
-| --- | --- |
-| **ComfyUI custom node** | Download `ComfyUI-Studio-v<version>.zip` from [Releases](https://github.com/yosbelak/comfy-studio/releases/latest), unzip it into `ComfyUI/custom_nodes/`, restart ComfyUI and open `http://127.0.0.1:8188/studio/` (or **Extensions → Open Comfy Studio**). No Python dependencies. |
-| **Windows desktop app** | Run `Comfy-Studio_<version>_x64-setup.exe` from [Releases](https://github.com/yosbelak/comfy-studio/releases/latest) (about 1.5 MB). It connects to your ComfyUI, can start ComfyUI from its folder, or can set up its own private engine. |
-| **Phone or tablet** | With the node installed, open `/studio/` on the device and use **Add to Home Screen** (see [Home-screen app](#home-screen-app-phones-tablets-pc)). |
+| Target | How to Install |
+| :--- | :--- |
+| **ComfyUI Custom Node** | Download `ComfyUI-Studio-v<version>.zip` from [Releases](https://github.com/yosbelak/comfy-studio/releases/latest), unzip into `ComfyUI/custom_nodes/`, restart ComfyUI, and open `http://127.0.0.1:8188/studio/` (or **Extensions → Open Comfy Studio**). |
+| **Windows Desktop App** | Run `Comfy-Studio_<version>_x64-setup.exe` from [Releases](https://github.com/yosbelak/comfy-studio/releases/latest) (~1.5 MB). Connects to an existing ComfyUI, launches ComfyUI from a folder, or sets up its own private engine. |
+| **Phone / Tablet (PWA)** | Open `/studio/` on your device and tap **Add to Home Screen** (see [Home-screen app](#home-screen-app-phones-tablets-pc)). |
 
-Full model, node, hardware, and build requirements are listed in [REQUIREMENTS.md](REQUIREMENTS.md) and [package/README.md](package/README.md#what-each-feature-needs).
+Full model, node, hardware, and build requirements are in [REQUIREMENTS.md](REQUIREMENTS.md) and [package/README.md](package/README.md#what-each-feature-needs).
 
-## Built with
+---
 
-React 19 + Vite + TypeScript, Tailwind v4, Radix primitives, Zustand (persisted), dnd-kit. Desktop: Rust + Tauri 2. The studio builds ComfyUI API prompts in code using core ComfyUI nodes, with optional integrations for `ComfyUI-KandinskySR`, `ComfyUI-DSLRExif`, and LM Studio.
+## Shortcuts
 
-## Run
+| Key | Action |
+| :--- | :--- |
+| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Generate |
+| <kbd>Esc</kbd> | Cancel (interrupts running job, drops studio's queued jobs) |
+| <kbd>Ctrl</kbd>+<kbd>↑</kbd> / <kbd>Ctrl</kbd>+<kbd>↓</kbd> | Weight prompt selection or word: `(word:1.1)` |
+| <kbd>←</kbd> / <kbd>→</kbd> | Step through the filmstrip |
+| <kbd>Alt</kbd>+Click thumbnail | Pin image as B for A/B split compare |
+| Wheel / Drag / Double-click | Zoom / pan / toggle fit &amp; 1:1 on the canvas |
+
+---
+
+## Development
 
 ```bash
-cd C:\ComfyUI-Easy-Install\comfy-studio
 npm install
-npm run dev        # http://localhost:5190
+npm run dev        # http://localhost:5190 (proxies ComfyUI on :8188)
+npm test           # vitest unit tests
+npm run build      # tsc -b && vite build
+npm run package    # build + release/ComfyUI-Studio/ + release zip
+npm run desktop    # Windows Tauri 2 installer
 ```
 
-ComfyUI must already be running. Start it from ComfyUI-EZi as usual. `npm run build && npm run preview` serves the production build on the same port with the same proxy. `npm test` runs the graph-mutator unit tests.
+**Built with** React 19, Vite, TypeScript, Tailwind CSS v4, Radix UI, Zustand, dnd-kit, and Rust / Tauri 2.
 
-## Release
+---
 
-The product is a ComfyUI custom node that serves the built app at `/studio/` from ComfyUI itself. End users install it from a zip and need neither Node nor a proxy. Their docs are [package/README.md](package/README.md), which ships inside the zip.
+<details>
+<summary><b>Desktop app, Home-screen PWA, CORS &amp; Graph Architecture</b></summary>
 
-```bash
-npm run package    # build + release/ComfyUI-Studio/ + release/ComfyUI-Studio-v<version>.zip
-```
+### Desktop app (Windows, Rust/Tauri)
+- The Rust side runs a relay on `127.0.0.1:51888` serving the bundled page and forwarding API + `/ws` requests to the chosen ComfyUI instance (same origin, no CORS required).
+- Click the connection pill in the top bar to set the ComfyUI address, start ComfyUI from an Easy-Install/portable folder, or provision the built-in private ComfyUI engine.
 
-- `package/` holds the node shell: `__init__.py` (the `/studio` routes), `web/studio.js` (the **Extensions → Open Comfy Studio** menu entry), `pyproject.toml` (Comfy Registry metadata) and `tests/test_routes.py`.
-- To bump the version, change `version` in both `package.json` and `package/pyproject.toml`. The script refuses to build if they differ. The version is shown in the app's top bar.
-- To check a build: `..\python_embeded\python.exe release\ComfyUI-Studio\tests\test_routes.py`.
-
-## Desktop app (Windows, Rust/Tauri)
-
-`src-tauri/` is a Tauri 2 app: the same web build in a WebView2 window, about a 1.5 MB installer. Needs Rust (MSVC) and the VS C++ build tools.
-
-```bash
-npm run desktop    # web build + src-tauri/target/release/bundle/nsis/Comfy Studio_<version>_x64-setup.exe
-```
-
-- The Rust side runs a relay on `127.0.0.1:51888`. It serves the bundled page and forwards every other request, plus the `/ws` socket, to the chosen ComfyUI. Page and API share one origin, so ComfyUI's origin check and CORS never apply, and PCs without the studio node work too.
-- Click the connection pill in the top bar to set the ComfyUI address (`GET/POST /__desktop/server`, saved in `%APPDATA%\local.comfystudio.desktop\server.txt`). Another PC needs ComfyUI started with `--listen`.
-- **Built-in engine** (no ComfyUI install needed): on first run with nothing to connect to, the app offers to set up its own private ComfyUI. Setup downloads a pinned uv, ComfyUI `v0.46.3` (zip; an engine set up at an older tag offers the update), Python 3.12 and PyTorch cu130, plus ComfyUI's requirements, into `%LOCALAPPDATA%\local.comfystudio.desktop\engine` (about 4.6 GB; PyTorch 2.14.1 cu130 pinned; `curl.exe` and `tar.exe` come with Windows). The models folder is used as it is when it has any files; an empty folder gets the official Krea 2 starter set downloaded into it (Comfy-Org/Krea-2: turbo int8 convrot diffusion model, Qwen3-VL 4B int8 text encoder, Qwen-Image VAE, about 19 GB, resumable; `needs_models` / `download_models` in `engine.rs`). The engine runs on `127.0.0.1:8190` with `--models-directory <your models folder>` and writes to `engine\output` (the **Open outputs** button). Every node the studio sends is core ComfyUI, so no custom nodes are installed. To change the pinned versions, edit `src-tauri/src/engine.rs`. Code: `engine.rs`, routes `/__desktop/engine/*`.
-- **Start ComfyUI from a folder** (same popover): pick the ComfyUI folder, or the portable / Easy-Install folder that holds it. The app finds `main.py` and its Python (`python_embeded`, `venv` or `.venv`) and offers the flags from the folder's own `.bat` launchers. From then on it starts ComfyUI hidden when it opens and stops it when it closes. If something already answers on the address (EZi, a .bat), it just connects and leaves that ComfyUI alone. It always adds `--port <the address's port> --disable-auto-launch`. The settings are in `launch.json` and the output in `comfyui.log`, both next to `server.txt`. Code: `src-tauri/src/launch.rs`.
-- The port is fixed because the page's saved history and settings belong to its origin.
-- `cargo test` in `src-tauri` checks which paths count as page files and which are forwarded.
-- Bump `version` in `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` too when releasing.
-
-## Home-screen app (phones, tablets, PC)
-
-`public/manifest.webmanifest` + `icon-192/512.png` make `/studio/` installable: **Share → Add to Home Screen** on iPhone, **Install app** in Chrome/Edge on a PC opened at `http://127.0.0.1:8188/studio/`. Android (and PCs on the LAN address) only install over HTTPS, so ComfyUI is served on the tailnet with:
-
+### Home-screen app (phones, tablets, PC)
+`public/manifest.webmanifest` + `icon-192/512.png` make `/studio/` installable. For HTTPS over Tailscale:
 ```bash
 tailscale serve --bg --https=443 http://127.0.0.1:8188   # https://<machine>.<tailnet>.ts.net/studio/
 tailscale serve --https=443 off                           # undo
 ```
 
-The setting survives reboots and works for any device signed in to the same Tailscale account. Open the address by typing it or from the home-screen icon. ComfyUI answers **403** to any request marked `Sec-Fetch-Site: cross-site`, which includes clicking a link to it from another site.
+### CORS and proxy
+- **Default:** Vite proxies `/prompt /queue /history /interrupt /object_info /view /upload /system_stats /free /ws` to `COMFY_TARGET` (`http://127.0.0.1:8188`) and strips the `Origin` header.
+- **Direct mode:** Set `VITE_COMFY_URL=http://127.0.0.1:8188` and start ComfyUI with `--enable-cors-header`.
 
-## CORS and proxy
-
-**Default (recommended): no CORS needed.** Vite proxies `/prompt /queue /history /interrupt /object_info /view /upload /system_stats /free /ws` to `COMFY_TARGET` (default `http://127.0.0.1:8188`). So the browser only ever talks to `localhost:5190`.
-
-ComfyUI also has an origin check. It rejects loopback requests whose `Origin` doesn't match `Host`, and that returns a 403 on `/prompt` and drops the WebSocket. The proxy removes the `Origin` header on both HTTP and WS requests (`vite.config.ts`), so this works without changing any ComfyUI flags.
-
-**Direct mode (no proxy).** Set `VITE_COMFY_URL=http://127.0.0.1:8188` in `.env`. Then ComfyUI must send CORS headers:
-
-```bash
-python main.py --enable-cors-header            # allow any origin (*)
-python main.py --enable-cors-header http://localhost:5190
+### How the graph is built
+```text
+Loader ─▶ [distill LoRA] ─▶ LoRA 1 … LoRA N ─▶ Shift ─▶ SLG ─▶ Attention ─▶ KSampler ─▶ [Krea 2 Refine] ─▶ [Kandinsky SR 2.0]
 ```
+- **Krea 2 Turbo** uses `ConditioningZeroOut` at CFG 1 with optional comfy-kitchen int8 attention (~20% faster on RTX 3090). **RAW** encodes a real negative prompt.
+- **H3 Image** uses `CLIPLoader(type minimax)` (Qwen3-VL 32B), H3 image VAE, and `MiniMaxH3ImageConditioning` (with optional `<Picture 1..N>` reference conditioning), followed by optional Krea 2 refine and/or `KandinskyImageSRUpscale` (2× / 4×) + Lanczos downsize.
 
-In EZi, add the flag to the launch arguments. To point the proxy at another machine, set `COMFY_TARGET=http://192.168.1.20:8188` in `.env`.
-
-## Layout
-
-| File | Role |
-| --- | --- |
-| `src/types/comfy.ts` | API prompt, `/prompt` request/response, `/object_info`, every WebSocket message, binary preview frames, studio domain types |
-| `src/services/comfyClient.ts` | WebSocket with backoff reconnect, typed event bus, binary previews (types 1 and 4), `/prompt` `/queue` `/history` `/interrupt` `/view` `/upload/image` `/upload/mask` `/free`. Reconciles prompts that finished while it was disconnected |
-| `src/lib/workflowMutator.ts` | Pure graph operations: `insertAfter`, `insertBefore`, `rewire`, `spliceLoraChain`, `stripLoras`, `removePassthrough` (refuses to leave orphans), `detectAnchors` (works on any "Save (API)" export), `validateGraph` (missing nodes, bad output indexes, cycles) |
-| `src/lib/pipelines.ts` | Profile templates plus the build pipeline: template → core params → model patches before the sampler → LoRA chain after the loader. Also has the SeedVR2 upscale graph |
-| `src/lib/presets.ts` | Built-in presets for each architecture, plus default model files |
-| `src/lib/text.ts` | Emphasis weighting, token estimate, ×16 dimension snapping |
-| `src/store/studio.ts` | Persisted studio state (prompts, LoRAs and sampling per profile, presets, history) and runtime state (jobs, previews) |
-| `src/services/generation.ts` | Seed modes, queueing, job tracking, history filing, cancel. Records each step's timing from `executing` events, and saves those timings with the image |
-| `src/services/expand.ts` | **Expand** tab: a short seed becomes one Krea 2 prompt (Krea-2-Engineer rules, ~250-word cap) on the installed Qwen3.5 9B, the Interrogate model |
-| `src/components/DenoisePanel.tsx` | **Denoise** tool. Pick, drop or reuse the canvas image, then run it through Krea 2 image-to-image with the Krea 2 LoRA stack. It works whatever engine is selected and needs no prompt: the image is captioned, and a studio image reuses its own prompt. |
-| `src/lib/stages.ts` | Gives each node a plain-language step name (for example "Krea 2 refine · Sampling 4 steps"). The canvas shows them as a live step list, and the filmstrip hover card shows "Time per step" |
-| `src/components/*` | `Studio` (shell, top bar, shortcuts), `LeftSidebar`, `Canvas`, `RightDeck`, `Filmstrip`, `InterrogatePanel`, `ExpandPanel` |
-
-## How the graph is built
-
-```
-Loader ─▶ [distill LoRA] ─▶ LoRA 1 … LoRA N ─▶ Shift ─▶ SLG ─▶ Attention ─▶ KSampler
-```
-
-- Patches are inserted on the sampler's `model` edge. LoRAs are inserted on the loader's output edges and take over every consumer of `MODEL` and `CLIP`. Because of that, the result is the same in any order.
-- Bypassed or empty LoRA slots are never emitted.
-- Krea 2 and H3 Image use LLM text encoders, so their LoRAs load as `LoraLoaderModelOnly`.
-- **Krea 2 Turbo** uses `ConditioningZeroOut` as the negative at cfg 1, and can inject a distill LoRA first. **RAW** encodes a real negative.
-- **H3 Image** (replaced MOSS-Image on 2026-11-12) uses `CLIPLoader(type minimax)` with the Qwen3-VL 32B H3 encoder, the H3 image VAE, and `MiniMaxH3ImageConditioning`. That node takes the prompt and size (steps of 32) and outputs the positive conditioning and the latent. `RepeatLatentBatch` handles batches, the negative is `ConditioningZeroOut`, and the default is 6 steps, cfg 1, `sa_solver` / `sgm_uniform` at 2048×2048 (the model is tuned for about 4 MP).
-- **Krea 2 image to image** (Krea 2 sidebar → Image to image). It adds `i2i_load` (LoadImage, `file [type]`) → `i2i_scale` (ImageScale, lanczos/center, to the Dimensions) → `i2i_enc` (VAEEncode) and replaces the empty latent with `RepeatLatentBatch` (amount = batch). The sampler runs at the chosen denoise with the Krea 2 model, LoRA stack and turbo LoRA. Picking a picture (upload to `input/studio_img2img`, or the canvas image) sets Dimensions to its aspect at the target size. *Auto caption* runs `captionFor()` at Generate: the Interrogate tab's model, cached per model + image. The caption goes before the typed prompt. Files are named `K2-I2I`.
-- **Krea 2 refine for H3** (sidebar toggle, the studio version of the `H3 Image + Krea2 - … Auto Prompting + Depth.json` workflow). `refineScale` (default ×1) adds an `ImageScale` (lanczos) node, `k2_scale`, before the Krea 2 encode. The H3 `decode` output is encoded with the Krea 2 VAE (`k2_latent = VAEEncode`) and run through the full Krea 2 graph, its nodes prefixed `k2_`: the Krea 2 engine's model, encoder and VAE, the LoRA stack (moved off H3), Krea 2's turbo LoRA if set, and comfy-kitchen attention. Default denoise 0.5, 4 steps, euler / simple, cfg 1. Only `k2_save` writes files (`…/H3-K2`). Not included from the workflow: depth ControlNet, face detailer, auto-captioning.
-- `ModelAttentionBackend → comfy kitchen attention` is optional. It took about 20 % off render time on the RTX 3090.
-
-
-## Shortcuts
-
-| Key | Action |
-| --- | --- |
-| Ctrl+Enter | Generate |
-| Esc | Cancel (interrupts the running job, drops the studio's queued jobs) |
-| Ctrl+↑ / Ctrl+↓ in a prompt | Weight the selection or word: `(word:1.1)` |
-| ← / → | Step through the filmstrip |
-| Alt+click a thumbnail | Pin it as B for the A/B split |
-| Wheel / drag / double-click on the canvas | Zoom / pan / toggle fit and 1:1 |
+</details>
