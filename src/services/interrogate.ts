@@ -43,30 +43,43 @@ export function captionerOptions(clipFiles: string[]): Captioner[] {
   });
 }
 
-/** Interrogate offers installed Qwen3.5 9B text encoders plus LM Studio VLMs (Qwen3.8 27B, JoyCaption Beta One). */
+/** Sort Qwen 3.5 encoders fastest-first (smallest parameter count, then int8/fp8 quant, preferring uncensored at the same size). */
+function qwen35SpeedRank(name: string): number {
+  const b = Number(name.match(/(\d+(?:\.\d+)?)b(?![a-z])/i)?.[1] ?? 99);
+  const quantPenalty = /int4|nvfp4|w4/i.test(name) ? 0 : /int8|fp8/i.test(name) ? 0.1 : 0.5;
+  const uncensoredBonus = /uncensored/i.test(name) ? -0.01 : 0;
+  return b + quantPenalty + uncensoredBonus;
+}
+
+const localQwen35Options = (clipFiles: string[]): Captioner[] =>
+  captionerOptions(clipFiles)
+    .filter((c) => /qwen3.?5|qwen35/i.test(c.clip_name))
+    .sort((a, b) => qwen35SpeedRank(a.clip_name) - qwen35SpeedRank(b.clip_name));
+
+/** Interrogate offers installed Qwen3.5 text encoders (fastest first) plus LM Studio VLMs (Qwen3.8 27B, JoyCaption Beta One). */
 export const interrogatorOptions = (clipFiles: string[], includeLmStudio = true): Captioner[] => {
-  const local = captionerOptions(clipFiles).filter((c) => /qwen3.?5.*9b/i.test(c.clip_name));
+  const local = localQwen35Options(clipFiles);
   return includeLmStudio ? [...local, QWEN38_27B_CAPTIONER, JOYCAPTION_CAPTIONER] : local;
 };
 
 /** Expand offers the same models as Interrogate (text-only prompt expansion). */
 export const expanderOptions = (clipFiles: string[], includeLmStudio = true): Captioner[] => {
-  const local = captionerOptions(clipFiles).filter((c) => /qwen3.?5.*9b/i.test(c.clip_name));
+  const local = localQwen35Options(clipFiles);
   return includeLmStudio ? [...local, QWEN38_27B_CAPTIONER, JOYCAPTION_CAPTIONER] : local;
 };
 
-/** `preferred` if available, else the uncensored Qwen3.5 9B, else the first available option. */
+/** `preferred` if available, else the fastest installed Qwen3.5 (preferring uncensored at the same size), else the first available option. */
 export function pickCaptioner(clipFiles: string[], preferred = '', includeLmStudio = true): Captioner | null {
   const usable = interrogatorOptions(clipFiles, includeLmStudio);
   const by = (f: (n: string) => boolean) => usable.find((c) => f(c.clip_name));
-  return by((n) => n === preferred) ?? by((n) => /uncensored/i.test(n)) ?? usable[0] ?? null;
+  return by((n) => n === preferred) ?? usable[0] ?? null;
 }
 
 /** Pick the active model for Expand. */
 export function pickExpander(clipFiles: string[], preferred = '', includeLmStudio = true): Captioner | null {
   const usable = expanderOptions(clipFiles, includeLmStudio);
   const by = (f: (n: string) => boolean) => usable.find((c) => f(c.clip_name));
-  return by((n) => n === preferred) ?? by((n) => /uncensored/i.test(n)) ?? usable[0] ?? null;
+  return by((n) => n === preferred) ?? usable[0] ?? null;
 }
 
 /** "Qwen3.5 9B · int8", "Qwen3.8 27B Heretic", or "JoyCaption Beta One" label from a model id or file name. */
@@ -201,13 +214,14 @@ export const useInterrogate = create<InterrogateState>()(
       activeJobId: null,
       setCaption: (caption) => set({ caption }),
     }),
-    // version 2: reset old 4B/8B/Bionic picks; version 4: drop a stored Qwen4 pick
+    // version 2: reset old 4B/8B/Bionic picks; version 4: drop Qwen4; version 5: switch default to fastest local Qwen3.5
     {
       name: 'comfy-studio-interrogate',
-      version: 4,
+      version: 5,
       migrate: (state, version) => {
         if (version < 2) return { captioner: '' };
         const c = String((state as { captioner?: string } | undefined)?.captioner ?? '');
+        if (version < 5 && /qwen4|qwen3\.?8/i.test(c)) return { captioner: '' };
         return { captioner: /qwen4/i.test(c) ? '' : c };
       },
       partialize: (s) => ({ captioner: s.captioner }),
