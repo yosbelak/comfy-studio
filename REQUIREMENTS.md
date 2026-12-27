@@ -35,7 +35,7 @@ Everything needed to run **Comfy Studio** (as a ComfyUI custom node at `/studio/
 | --- | --- | --- |
 | **`ComfyUI-Studio`** *(this package)* | Serving `/studio/`, fast `/studio/thumb` thumbnails, LM Studio bridge | `StudioLMStudioChat` + `/studio/*` routes |
 | **`ComfyUI-KandinskySR`** ([PedroMarinhoDev/ComfyUI-KandinskySR](https://github.com/PedroMarinhoDev/ComfyUI-KandinskySR)) | **Kandinsky ImageSR 2.0** (used in `H3 Image` SR toggle and Canvas Upscale popover) | `KandinskyImageSRLoader`, `KandinskyImageSRUpscale` |
-| **`ComfyUI-DSLRExif`** *(optional)* | **Preferences → Camera EXIF** (writes a twin JPG with DSLR EXIF metadata for every render) | `SaveImageDSLRExif` |
+| **`ComfyUI-DSLRExif`** *(optional)* | **Preferences → Camera EXIF** (saves every render as one JPG with DSLR EXIF and the ComfyUI workflow, instead of a PNG) | `SaveImageDSLRExif` |
 
 ---
 

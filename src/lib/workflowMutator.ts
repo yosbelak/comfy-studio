@@ -79,22 +79,6 @@ export function rewire(g: ApiPrompt, from: Link, to: Link, exclude: NodeId[] = [
 }
 
 /**
- * Insert a single-in/single-out patch node after `source`: all current consumers of `source`
- * are moved to the new node's output `outIndex`, and the new node reads `source` on `inputName`.
- */
-export function insertAfter(
-  g: ApiPrompt,
-  source: Link,
-  node: Omit<ApiNode, 'inputs'> & { inputs: Record<string, InputValue> },
-  inputName: string,
-  outIndex = 0,
-  id?: NodeId,
-): { graph: ApiPrompt; id: NodeId } {
-  const { graph, id: nid } = addNode(g, { ...node, inputs: { ...node.inputs, [inputName]: source } }, id);
-  return { graph: rewire(graph, source, [nid, outIndex], [nid]), id: nid };
-}
-
-/**
  * Insert a patch node on ONE specific edge (consumer.input), leaving other consumers of the
  * same source untouched. Used for "right before the sampler" patches.
  */
@@ -133,22 +117,6 @@ export function removePassthrough(g: ApiPrompt, id: NodeId, passthrough: Record<
     }
   }
   delete out[id];
-  return out;
-}
-
-/** Remove nodes that nothing consumes and that are not output nodes (cleans dead branches). */
-export function pruneUnreachable(g: ApiPrompt, outputClasses: string[]): ApiPrompt {
-  const out = clone(g);
-  const keep = new Set<NodeId>();
-  const visit = (id: NodeId) => {
-    if (keep.has(id) || !out[id]) return;
-    keep.add(id);
-    for (const v of Object.values(out[id].inputs)) if (isLink(v)) visit(v[0]);
-  };
-  Object.keys(out)
-    .filter((id) => outputClasses.includes(out[id].class_type))
-    .forEach(visit);
-  for (const id of Object.keys(out)) if (!keep.has(id)) delete out[id];
   return out;
 }
 

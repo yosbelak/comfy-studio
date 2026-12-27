@@ -1,12 +1,12 @@
 /**
  * Image -> prompt captioning with core TextGenerate + a local Qwen3-VL text encoder
- * (same instruction as the "Moss + Krea2 - Auto Prompting" workflow). Interrogate runs Qwen3.5 9B only.
+ * (same instruction as the "Moss + Krea2 - Auto Prompting" workflow). Interrogate runs a local Qwen3.5 or an LM Studio model.
  */
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { ApiPrompt, ImageRef, InputValue } from '@/types/comfy';
 import { newId } from '@/lib/browser';
-import { useRuntime } from '@/store/studio';
+import { browserStorage, useRuntime } from '@/store/studio';
 import { comboOptions, comfy } from './comfyClient';
 import { cancelJob, enqueueTextJob, type TextJobKind } from './generation';
 
@@ -56,14 +56,8 @@ const localQwen35Options = (clipFiles: string[]): Captioner[] =>
     .filter((c) => /qwen3.?5|qwen35/i.test(c.clip_name))
     .sort((a, b) => qwen35SpeedRank(a.clip_name) - qwen35SpeedRank(b.clip_name));
 
-/** Interrogate offers installed Qwen3.5 text encoders (fastest first) plus LM Studio VLMs (Qwen3.8 27B, JoyCaption Beta One). */
+/** Interrogate, Modify and Expand offer installed Qwen3.5 text encoders (fastest first) plus LM Studio VLMs (Qwen3.8 27B, JoyCaption Beta One). */
 export const interrogatorOptions = (clipFiles: string[], includeLmStudio = true): Captioner[] => {
-  const local = localQwen35Options(clipFiles);
-  return includeLmStudio ? [...local, QWEN38_27B_CAPTIONER, JOYCAPTION_CAPTIONER] : local;
-};
-
-/** Expand offers the same models as Interrogate (text-only prompt expansion). */
-export const expanderOptions = (clipFiles: string[], includeLmStudio = true): Captioner[] => {
   const local = localQwen35Options(clipFiles);
   return includeLmStudio ? [...local, QWEN38_27B_CAPTIONER, JOYCAPTION_CAPTIONER] : local;
 };
@@ -71,13 +65,6 @@ export const expanderOptions = (clipFiles: string[], includeLmStudio = true): Ca
 /** `preferred` if available, else the fastest installed Qwen3.5 (preferring uncensored at the same size), else the first available option. */
 export function pickCaptioner(clipFiles: string[], preferred = '', includeLmStudio = true): Captioner | null {
   const usable = interrogatorOptions(clipFiles, includeLmStudio);
-  const by = (f: (n: string) => boolean) => usable.find((c) => f(c.clip_name));
-  return by((n) => n === preferred) ?? usable[0] ?? null;
-}
-
-/** Pick the active model for Expand. */
-export function pickExpander(clipFiles: string[], preferred = '', includeLmStudio = true): Captioner | null {
-  const usable = expanderOptions(clipFiles, includeLmStudio);
   const by = (f: (n: string) => boolean) => usable.find((c) => f(c.clip_name));
   return by((n) => n === preferred) ?? usable[0] ?? null;
 }
@@ -217,6 +204,7 @@ export const useInterrogate = create<InterrogateState>()(
     // version 2: reset old 4B/8B/Bionic picks; version 4: drop Qwen4; version 5: switch default to fastest local Qwen3.5
     {
       name: 'comfy-studio-interrogate',
+      storage: browserStorage,
       version: 5,
       migrate: (state, version) => {
         if (version < 2) return { captioner: '' };
@@ -252,13 +240,6 @@ export function currentCaptioner(): Captioner {
   return c;
 }
 
-export function currentExpander(): Captioner {
-  const { captioner, qwen38Available } = useInterrogate.getState();
-  const c = pickExpander(comboOptions(useRuntime.getState().objectInfo, 'CLIPLoader', 'clip_name'), captioner, qwen38Available);
-  if (!c) throw new Error('No Qwen3.5 9B in models/text_encoders and LM Studio is unavailable.');
-  return c;
-}
-
 export interface Qwen38ChatRequest {
   model?: string;
   system?: string;
@@ -287,36 +268,6 @@ export async function runQwen38Chat(req: Qwen38ChatRequest): Promise<string> {
     throw new Error(data.error || `LM Studio request failed (HTTP ${res.status})`);
   }
   return String(data.text ?? '').trim();
-}
-
-/** Queue one TextGenerate graph and resolve with the text from its PreviewAny `out` node. */
-export async function runText(build: (c: Captioner) => ApiPrompt, captioner: Captioner = currentCaptioner()): Promise<string> {
-  // subscribe before queueing: a fully cached prompt can finish before /prompt returns
-  const events: { pid: string; kind: 'text' | 'done' | 'error'; value: string }[] = [];
-  let wake = () => {};
-  const push = (e: (typeof events)[number]) => (events.push(e), wake());
-  const offs = [
-    comfy.on('executed', (d) => d.node === 'out' && push({ pid: d.prompt_id, kind: 'text', value: String((d.output.text as string[] | undefined)?.[0] ?? '') })),
-    comfy.on('execution_success', (d) => push({ pid: d.prompt_id, kind: 'done', value: '' })),
-    comfy.on('execution_error', (d) => push({ pid: d.prompt_id, kind: 'error', value: `${d.node_type}: ${d.exception_message}` })),
-    comfy.on('execution_interrupted', (d) => push({ pid: d.prompt_id, kind: 'error', value: 'Interrupted' })),
-  ];
-  try {
-    const { prompt_id } = await comfy.queuePrompt(build(captioner));
-    let text = '';
-    for (;;) {
-      const mine = events.filter((e) => e.pid === prompt_id);
-      text = mine.find((e) => e.kind === 'text')?.value ?? text;
-      const err = mine.find((e) => e.kind === 'error');
-      if (err) throw new Error(err.value);
-      if (mine.some((e) => e.kind === 'done')) break;
-      await new Promise<void>((r) => (wake = r));
-    }
-    if (!text) text = String((await comfy.getHistory(prompt_id))?.outputs.out?.text ?? '');
-    return text.trim();
-  } finally {
-    offs.forEach((o) => o());
-  }
 }
 
 let lmHttpChain: Promise<void> = Promise.resolve();

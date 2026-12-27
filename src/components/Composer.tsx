@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Popover from '@radix-ui/react-popover';
 import { ArrowDownToLine, ClipboardPaste, Ellipsis, FileText, ImagePlus, Maximize2, Minimize2, Minus, Play, RotateCcw, Sparkles, Square, Trash2, Upload, X } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { cn } from '@/lib/cn';
 import { activeH3References } from '@/lib/pipelines';
@@ -144,11 +144,24 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
   const negIgnored = cfg <= 1 || profile === 'h3' || (profile === 'krea2' && variant === 'turbo');
 
   const run = async () => {
+    if (offline || busy) return;
     setBusy(true);
     onGenerate?.();
     await generate(count);
     setBusy(false);
   };
+  // Ctrl+Enter anywhere outside dialogs = the Generate button; a held key counts once
+  const runNow = useRef(run);
+  useEffect(() => void (runNow.current = run));
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || (e.target as HTMLElement)?.closest?.('[role=dialog]')) return;
+      e.preventDefault();
+      if (!e.repeat) void runNow.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const toggleItemExpand = (idx: number) =>
     setExpandedItems((prev) => {

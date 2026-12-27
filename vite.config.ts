@@ -6,8 +6,9 @@ import path from 'node:path';
 // Every ComfyUI route the studio uses is proxied, so the browser only ever talks to the
 // Vite origin and no CORS header is needed on ComfyUI. ComfyUI's origin-check middleware
 // rejects loopback requests whose Origin differs from Host, so the Origin header is
-// stripped on the way through (HTTP and WebSocket).
-const COMFY_ROUTES = ['/prompt', '/queue', '/history', '/interrupt', '/object_info', '/view', '/upload', '/system_stats', '/free', '/ws', '/studio/lms'];
+// stripped on the way through (HTTP and WebSocket). /__desktop answers 404 there, as in any browser:
+// without it Vite would send index.html and the page would take itself for the desktop app.
+const COMFY_ROUTES = ['/prompt', '/queue', '/history', '/interrupt', '/object_info', '/view', '/upload', '/system_stats', '/free', '/ws', '/studio/thumb', '/studio/llm', '/__desktop'];
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
@@ -29,7 +30,6 @@ export default defineConfig(({ mode }) => {
   return {
     // relative asset URLs so the same build works at / (dev) and at ComfyUI's /studio/
     base: './',
-    define: { __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? 'dev') },
     plugins: [react(), tailwindcss()],
     resolve: { alias: { '@': path.resolve(__dirname, 'src') } },
     server: { port: 5190, strictPort: true, proxy },

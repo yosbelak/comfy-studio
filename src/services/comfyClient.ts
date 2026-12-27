@@ -4,7 +4,6 @@ import {
   type History,
   type HistoryEntry,
   type ImageRef,
-  type NodeDef,
   type ObjectInfo,
   type PreviewFrame,
   type PromptErrorResponse,
@@ -58,7 +57,7 @@ export interface ComfyClientOptions {
  *  - one WebSocket per client id with exponential-backoff reconnection
  *  - typed event bus for JSON frames + decoded binary preview frames
  *  - REST helpers for /prompt, /queue, /history, /interrupt, /view, /upload/image, /object_info
- *  - tracks prompts it queued and reconciles them through /history after a reconnect
+ *  - tracks the prompts it queued and, when their events were missed, catches up through /queue and /history
  */
 export class ComfyClient {
   readonly baseUrl: string;
@@ -73,6 +72,8 @@ export class ComfyClient {
   private stateListeners = new Set<(s: ConnectionState) => void>();
   private previewListeners = new Set<(p: PreviewFrame) => void>();
   private tracked = new Set<string>();
+  private lastEventAt = 0;
+  private watch: ReturnType<typeof setInterval> | null = null;
   private objectInfoCache: ObjectInfo | null = null;
 
   constructor(opts: ComfyClientOptions = {}) {
@@ -85,6 +86,10 @@ export class ComfyClient {
 
   connect(): void {
     this.manualClose = false;
+    // events can also go missing on an open socket (after a reload ComfyUI may still answer the old one)
+    this.watch ??= setInterval(() => {
+      if (this.state === 'open' && Date.now() - this.lastEventAt > 9000) void this.catchUp();
+    }, 10_000);
     if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
     this.setState(this.attempt === 0 ? 'connecting' : 'reconnecting');
 
@@ -95,10 +100,9 @@ export class ComfyClient {
     this.ws = ws;
 
     ws.onopen = () => {
-      const wasReconnect = this.attempt > 0;
       this.attempt = 0;
       this.setState('open');
-      if (wasReconnect) void this.reconcileTracked();
+      void this.catchUp();
     };
     ws.onmessage = (ev) => {
       if (typeof ev.data === 'string') this.handleJson(ev.data);
@@ -118,6 +122,8 @@ export class ComfyClient {
   disconnect(): void {
     this.manualClose = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.watch) clearInterval(this.watch);
+    this.watch = null;
     this.ws?.close();
     this.ws = null;
     this.setState('closed');
@@ -148,11 +154,15 @@ export class ComfyClient {
       return;
     }
     const pid = (msg.data as { prompt_id?: string })?.prompt_id;
+    if (pid) this.lastEventAt = Date.now();
     if (pid && (msg.type === 'execution_success' || msg.type === 'execution_error' || msg.type === 'execution_interrupted')) {
       this.tracked.delete(pid);
     }
-    this.handlers.get(msg.type)?.forEach((h) => h(msg.data));
-    this.handlers.get('*')?.forEach((h) => h(msg));
+    this.emit(msg.type, msg.data);
+  }
+
+  private emit(type: string, data: unknown) {
+    this.handlers.get(type)?.forEach((h) => h(data));
   }
 
   private handleBinary(buf: ArrayBuffer) {
@@ -170,19 +180,38 @@ export class ComfyClient {
     }
   }
 
-  /** After a reconnect, emit synthetic completion events for prompts that finished while we were away. */
-  private async reconcileTracked() {
-    for (const pid of [...this.tracked]) {
-      const entry = await this.getHistory(pid).catch(() => null);
-      if (!entry?.status?.completed) continue;
-      this.tracked.delete(pid);
-      for (const [node, output] of Object.entries(entry.outputs)) {
-        this.handlers.get('executed')?.forEach((h) => h({ prompt_id: pid, node, output }));
+  /** Follow prompts queued before a page reload. */
+  resume(promptIds: string[]): void {
+    promptIds.forEach((p) => this.tracked.add(p));
+  }
+
+  /** Emit the events that were missed for the prompts we queued: started, finished, failed or lost. */
+  private async catchUp() {
+    const ids = [...this.tracked];
+    if (!ids.length) return;
+    // the queue before the history: ComfyUI moves a run from one to the other in one step, so a run in neither is gone
+    const queue = await this.getQueue().catch(() => null);
+    if (!queue) return;
+    const running = new Set(queue.queue_running.map((e) => e[1]));
+    const waiting = new Set(queue.queue_pending.map((e) => e[1]));
+    for (const pid of ids) {
+      if (waiting.has(pid)) continue;
+      if (running.has(pid)) {
+        this.emit('execution_start', { prompt_id: pid });
+        continue;
       }
-      const type = entry.status.status_str === 'success' ? 'execution_success' : 'execution_error';
-      this.handlers.get(type)?.forEach((h) =>
-        h({ prompt_id: pid, timestamp: Date.now(), node_id: '', node_type: '', exception_message: 'Finished while disconnected', exception_type: '', traceback: [] }),
-      );
+      const entry = await this.getHistory(pid).catch(() => undefined);
+      if (entry === undefined) return; // unreachable again: the next connection retries
+      if (!this.tracked.delete(pid)) continue; // its own events arrived meanwhile
+      const lost = 'ComfyUI no longer has this run: it was restarted, or the run was removed from its queue.';
+      const messages = entry?.status?.messages ?? [];
+      const last = (names: RegExp) => messages.filter(([type]) => names.test(type)).at(-1);
+      const start = last(/^execution_start$/);
+      if (start) this.emit(start[0], { ...start[1], prompt_id: pid });
+      for (const [node, output] of Object.entries(entry?.outputs ?? {})) this.emit('executed', { prompt_id: pid, node, output });
+      const ok = entry && entry.status?.status_str !== 'error';
+      const [type, data] = last(/^execution_(success|error|interrupted)$/) ?? [ok ? 'execution_success' : 'execution_error', { exception_message: entry ? 'Failed while disconnected' : lost }];
+      this.emit(type, { ...data, prompt_id: pid });
     }
   }
 
@@ -190,12 +219,6 @@ export class ComfyClient {
     if (!this.handlers.has(type)) this.handlers.set(type, new Set());
     this.handlers.get(type)!.add(handler as (d: any) => void);
     return () => this.handlers.get(type)?.delete(handler as (d: any) => void);
-  }
-
-  onAny(handler: (msg: WsMessage) => void): () => void {
-    if (!this.handlers.has('*')) this.handlers.set('*', new Set());
-    this.handlers.get('*')!.add(handler);
-    return () => this.handlers.get('*')?.delete(handler);
   }
 
   onPreview(handler: (p: PreviewFrame) => void): () => void {
@@ -265,10 +288,6 @@ export class ComfyClient {
     promptIds.forEach((p) => this.tracked.delete(p));
   }
 
-  async clearQueue(): Promise<void> {
-    await this.json('/queue', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clear: true }) });
-  }
-
   async freeMemory(unloadModels = true): Promise<void> {
     await this.json('/free', {
       method: 'POST',
@@ -283,11 +302,6 @@ export class ComfyClient {
     return this.objectInfoCache;
   }
 
-  async getNodeDef(nodeClass: string): Promise<NodeDef | undefined> {
-    const r = await this.json<ObjectInfo>(`/object_info/${encodeURIComponent(nodeClass)}`);
-    return r?.[nodeClass];
-  }
-
   getSystemStats(): Promise<{ system: Record<string, unknown>; devices: { name: string; vram_total: number; vram_free: number }[] }> {
     return this.json('/system_stats');
   }
@@ -300,7 +314,7 @@ export class ComfyClient {
 
   /** Small cached thumbnail from the ComfyUI-Studio node (/studio/thumb); see Thumb for the /view fallback. */
   thumbUrl(ref: ImageRef, size: number): string {
-    const q = new URLSearchParams({ filename: ref.filename, subfolder: ref.subfolder ?? '', type: ref.type ?? 'output', size: String(size) });
+    const q = new URLSearchParams({ filename: ref.filename, subfolder: ref.subfolder ?? '', type: ref.type ?? 'output', size: String(size), v: '2' });
     return this.url(`/studio/thumb?${q}`);
   }
 
@@ -318,14 +332,6 @@ export class ComfyClient {
     form.append('overwrite', String(opts.overwrite ?? false));
     return this.json('/upload/image', { method: 'POST', body: form });
   }
-
-  async uploadMask(file: Blob, original: ImageRef, opts: { filename?: string } = {}): Promise<UploadResponse> {
-    const form = new FormData();
-    form.append('image', file, opts.filename ?? `mask_${Date.now()}.png`);
-    form.append('original_ref', JSON.stringify(original));
-    form.append('type', 'input');
-    return this.json('/upload/mask', { method: 'POST', body: form });
-  }
 }
 
 // --------------------------------------------------------------- utilities
@@ -342,6 +348,14 @@ export function comboOptions(info: ObjectInfo | null | undefined, nodeClass: str
 
 // same origin everywhere: ComfyUI's /studio/, the Vite proxy, or the desktop app's local relay
 export const comfy = new ComfyClient({ baseUrl: import.meta.env.VITE_COMFY_URL || '' });
+
+/** Real size of an image file; what a request asked for differs after an SR pass or an upscale. */
+export async function imageSize(ref: ImageRef): Promise<{ width: number; height: number }> {
+  const img = new Image();
+  img.src = comfy.viewUrl(ref);
+  await img.decode();
+  return { width: img.naturalWidth, height: img.naturalHeight };
+}
 
 /** Desktop app only: the ComfyUI address its local relay forwards to (null in a browser). */
 export async function desktopServer(): Promise<string | null> {

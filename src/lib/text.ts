@@ -1,4 +1,5 @@
 /** Prompt-editor helpers: emphasis weighting, token estimate, dimension snapping. */
+import type { ProfileId } from '@/types/comfy';
 
 export interface EmphasisEdit {
   text: string;
@@ -89,8 +90,18 @@ export const SCREENS = [
   { id: 'phone', label: 'iPhone 15 Pro', title: 'iPhone 15 Pro', native: [1179, 2556] },
 ] as const;
 
-/** Render size for a screen: native pixels snapped to ×16, so it crops a few px to fill the screen exactly. */
-export const screenSize = (native: readonly [number, number]) => ({ width: snap(native[0]), height: snap(native[1]) });
+/** Sides each engine can render: Krea 2 in steps of 16, the H3 node in steps of 32. */
+export const SIZE_STEP: Record<ProfileId, number> = { krea2: 16, h3: 32 };
+
+/** `s` with its sides set to the nearest ones `profile` can render. */
+export const engineSize = <T extends { width: number; height: number }>(profile: ProfileId, s: T): T => ({
+  ...s,
+  width: snap(s.width, SIZE_STEP[profile]),
+  height: snap(s.height, SIZE_STEP[profile]),
+});
+
+/** Render size for a screen: native pixels rounded up, so it covers the whole screen and only a few px are cropped. */
+export const screenSize = (native: readonly [number, number], step = 16) => ({ width: Math.ceil(native[0] / step) * step, height: Math.ceil(native[1] / step) * step });
 
 /** Dimensions for an aspect ratio at a target pixel count, both sides snapped to `multiple`. */
 export function dimsForAspect(aw: number, ah: number, megapixels: number, multiple = 16): { width: number; height: number } {

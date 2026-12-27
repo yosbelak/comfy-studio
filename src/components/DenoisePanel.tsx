@@ -2,7 +2,7 @@ import { ImagePlus, Wand2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { dimsForAspect } from '@/lib/text';
-import { comfy } from '@/services/comfyClient';
+import { comfy, imageSize } from '@/services/comfyClient';
 import { generate } from '@/services/generation';
 import { useRuntime, useStudio } from '@/store/studio';
 import type { GenerationResult, ImageRef } from '@/types/comfy';
@@ -18,11 +18,8 @@ export async function pickForDenoise(ref: ImageRef, from?: GenerationResult) {
   const st = useStudio.getState();
   const prompt = from ? from.request.positive.trim() || from.request.img2img?.caption || '' : '';
   st.updateImg2Img({ image: ref, caption: prompt });
-  const img = new window.Image();
-  img.src = comfy.viewUrl(ref);
-  await img.decode();
-  const own = (img.naturalWidth * img.naturalHeight) / 2 ** 20;
-  st.updateSampling(dimsForAspect(img.naturalWidth, img.naturalHeight, Math.min(own, st.megapixels), 16), 'krea2');
+  const { width, height } = await imageSize(ref);
+  st.updateSampling(dimsForAspect(width, height, Math.min((width * height) / 2 ** 20, st.megapixels), 16), 'krea2');
 }
 
 /** Pick an image, denoise it with Krea 2 + its LoRA stack. No prompt needed: it is captioned (or reuses its own prompt). */

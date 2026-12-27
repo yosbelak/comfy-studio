@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 
 /** True below Tailwind's md breakpoint (phones). */
 export const useIsMobile = () => useMediaQuery('(max-width: 767px)');
@@ -39,3 +39,18 @@ export const badgeColor = (badge: string) =>
 /** Folder heuristics so each profile's pickers lead with the right files. */
 export const isKrea2File = (n: string) => /krea|(^|[\\/])kr2/i.test(n);
 export const isH3File = (n: string) => /h3/i.test(n);
+
+/** While `active`, Esc runs `close` instead of cancelling the renders. An open menu, dialog or name field gets the key first. */
+export function useEscape(active: boolean, close: () => void) {
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      close();
+    };
+    // on document: after the menus' own handlers, before the global Esc on window
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [active]);
+}

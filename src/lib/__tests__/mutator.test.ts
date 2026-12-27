@@ -181,12 +181,18 @@ describe('text helpers', () => {
     const c = adjustEmphasis('a (red:1.1) fox', 4, 4, -0.1);
     expect(c.text).toBe('a red fox');
   });
-  it('screen presets render at native size snapped to 16', async () => {
+  it('screen presets cover the whole screen, in the size steps of each engine', async () => {
     const { SCREENS, screenSize } = await import('../text');
     expect(SCREENS.map((d) => screenSize(d.native))).toEqual([
       { width: 2560, height: 1440 },
       { width: 2800, height: 1760 },
-      { width: 1328, height: 2864 },
+      { width: 1328, height: 2880 },
+      { width: 1184, height: 2560 },
+    ]);
+    expect(SCREENS.map((d) => screenSize(d.native, 32))).toEqual([
+      { width: 2560, height: 1440 },
+      { width: 2816, height: 1760 },
+      { width: 1344, height: 2880 },
       { width: 1184, height: 2560 },
     ]);
   });

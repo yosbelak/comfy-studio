@@ -23,6 +23,12 @@ describe('promptFile parser', () => {
     ]);
   });
 
+  it('keeps #-numbered prompts and only skips "# " comment lines', () => {
+    const raw = '# my list\n#1 A cat on a sofa\n#2: A dog in the rain\n## night\nA bird';
+    expect(parsePromptText(raw, { stripNumbering: true })).toEqual(['A cat on a sofa', 'A dog in the rain', 'A bird']);
+    expect(looksNumbered(parsePromptText(raw))).toBe(true);
+  });
+
   it('auto-detects multi-line paragraphs separated by blank lines', () => {
     const raw = 'Close-up editorial portrait\nwith soft window light.\n\nWide architectural shot\nof a brutalist concrete hall.';
     expect(detectSplitMode(raw)).toBe('paragraphs');

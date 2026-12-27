@@ -16,7 +16,7 @@ import type {
 import type { ConnectionState } from '@/services/comfyClient';
 import { DEFAULT_MODELS, type Preset } from '@/lib/presets';
 import { newId } from '@/lib/browser';
-import { dimsForAspect } from '@/lib/text';
+import { dimsForAspect, engineSize, SIZE_STEP } from '@/lib/text';
 import type { Stage } from '@/lib/stages';
 
 // ------------------------------------------------------------ persisted studio
@@ -89,6 +89,35 @@ export interface StudioState {
 
 const uid = () => newId(8);
 
+const LIBRARY_MAX = 300;
+const GRAPHS_MAX = 50;
+
+/** Browser storage holds a few MB: keep the newest images plus every favorite, and full graphs only where they are recent or shown (upscales). */
+function trimLibrary(history: GenerationResult[]): GenerationResult[] {
+  let others = 0;
+  return history
+    .filter((h) => h.favorite || ++others <= LIBRARY_MAX)
+    .map((h, i) => (i < GRAPHS_MAX || !h.apiPrompt || h.badge === 'UPSCALE' || h.badge === 'KANDINSKY-SR' ? h : { ...h, apiPrompt: undefined }));
+}
+
+let storageFull = false;
+/** localStorage that reports a full disk quota instead of throwing into whatever changed the state. */
+export const browserStorage = createJSONStorage<any>(() => ({
+  getItem: (key) => localStorage.getItem(key),
+  removeItem: (key) => localStorage.removeItem(key),
+  setItem: (key, value) => {
+    try {
+      localStorage.setItem(key, value);
+      storageFull = false;
+    } catch {
+      if (storageFull) return;
+      storageFull = true;
+      // later: the first save can run while this module is still loading
+      queueMicrotask(() => useRuntime.getState().notify('error', 'Browser storage is full, so changes are no longer saved. Remove some images from the library (their files stay in the output folder).'));
+    }
+  },
+}));
+
 export const useStudio = create<StudioState>()(
   persist(
     (set, get) => ({
@@ -116,7 +145,7 @@ export const useStudio = create<StudioState>()(
 
       setProfile: (profile) => set({ profile }),
       setPrompt: (which, text) => set({ [which]: text } as Pick<StudioState, 'positive'>),
-      updateSampling: (patch, profile) => set((s) => { const p = profile ?? s.profile; return { sampling: { ...s.sampling, [p]: { ...s.sampling[p], ...patch } } }; }),
+      updateSampling: (patch, profile) => set((s) => { const p = profile ?? s.profile; return { sampling: { ...s.sampling, [p]: engineSize(p, { ...s.sampling[p], ...patch }) } }; }),
       updateKrea2: (patch) => set((s) => ({ krea2: { ...s.krea2, ...patch } })),
       updateH3: (patch) => set((s) => ({ h3: { ...s.h3, ...patch } })),
       addH3Reference: (image) =>
@@ -188,7 +217,7 @@ export const useStudio = create<StudioState>()(
         set((s) => {
           const cur = { ...s.sampling[p.profile], ...p.sampling };
           // a preset's size keeps the engine's current aspect ratio
-          const size = p.megapixels ? dimsForAspect(cur.width, cur.height, p.megapixels, 16) : {};
+          const size = p.megapixels ? dimsForAspect(cur.width, cur.height, p.megapixels, SIZE_STEP[p.profile]) : {};
           return {
           profile: p.profile,
           ...(p.megapixels ? { megapixels: p.megapixels } : {}),
@@ -214,19 +243,22 @@ export const useStudio = create<StudioState>()(
         }),
       deleteUserPreset: (id) => set((s) => ({ userPresets: s.userPresets.filter((p) => p.id !== id) })),
 
-      addResult: (r) => set((s) => ({ history: [r, ...s.history].slice(0, 300) })),
+      addResult: (r) => set((s) => ({ history: trimLibrary([r, ...s.history]) })),
       removeResult: (id) => set((s) => ({ history: s.history.filter((h) => h.id !== id) })),
       removeResults: (ids) => set((s) => ({ history: s.history.filter((h) => !ids.includes(h.id)) })),
       toggleFavorite: (id) => set((s) => ({ history: s.history.map((h) => (h.id === id ? { ...h, favorite: !h.favorite } : h)) })),
       clearHistory: () => set({ history: [] }),
       restoreFromResult: (r) =>
-        set((s) =>
-          r.request.profile in s.sampling
+        set((s) => {
+          const i2i = r.request.img2img;
+          // made without a typed prompt (Denoise): show the picture's caption as the prompt, and don't add it a second time
+          const captionOnly = !r.request.positive.trim() && i2i?.autoCaption && i2i.caption;
+          return r.request.profile in s.sampling
             ? {
                 profile: r.request.profile,
-                positive: r.request.positive,
+                positive: captionOnly || r.request.positive,
                 negative: r.request.negative,
-                sampling: { ...s.sampling, [r.request.profile]: { ...r.request.sampling, seedMode: 'fixed' } },
+                sampling: { ...s.sampling, [r.request.profile]: engineSize(r.request.profile, { ...r.request.sampling, seedMode: 'fixed' }) },
                 loras: {
                   ...s.loras,
                   [r.request.profile]: r.request.loras,
@@ -235,9 +267,10 @@ export const useStudio = create<StudioState>()(
                 // merged: entries made before an engine (or a field) existed don't carry its settings
                 krea2: { ...s.krea2, ...r.request.krea2 },
                 h3: { ...s.h3, ...r.request.h3, references: r.request.h3?.references ?? [] },
+                ...(r.request.profile === 'krea2' ? { img2img: i2i ? { ...i2i, enabled: true, autoCaption: i2i.autoCaption && !captionOnly } : { ...s.img2img, enabled: false } } : {}),
               }
-            : {},
-        ),
+            : {};
+        }),
 
       resolveModelDefaults: (info) =>
         set((s) => {
@@ -289,8 +322,8 @@ export const useStudio = create<StudioState>()(
     }),
     {
       name: 'comfy-studio',
-      // v7 dropped MOSS/Standard, v9 added Kandinsky SR on H3, v10 removed Realism Pro, v11 added H3 multi-reference
-      version: 11,
+      // v7 dropped MOSS/Standard, v9 added Kandinsky SR on H3, v10 removed Realism Pro, v11 added H3 multi-reference, v12 made H3 sizes real and the library smaller
+      version: 12,
       migrate: (persisted, from) => {
         const p = persisted as Record<string, any>;
         // v6: 4 MP became the default target size; the old Krea 2 default size moves up with it
@@ -341,10 +374,13 @@ export const useStudio = create<StudioState>()(
         if (from < 11) {
           p.h3 = { ...H3_DEFAULT, ...p.h3, references: Array.isArray(p.h3?.references) ? p.h3.references : [] };
         }
+        if (from < 12) {
+          if (p.sampling?.h3?.width) p.sampling.h3 = engineSize('h3', p.sampling.h3);
+          p.history = trimLibrary(p.history ?? []);
+        }
         return p as StudioState;
       },
-      storage: createJSONStorage(() => localStorage),
-      // history keeps the full API prompt for "copy metadata" — cap is in addResult
+      storage: browserStorage,
     },
   ),
 );

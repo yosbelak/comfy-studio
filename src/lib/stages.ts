@@ -57,7 +57,7 @@ export function describeNode(id: string, n: ApiNode | undefined): string {
       case 'LoadImage':
         return refMatch ? `Loading <Picture ${refMatch[1]}>` : 'Loading the input image';
       case 'SaveImage':
-        return 'Saving the PNG';
+        return 'Saving the image';
       case 'TextGenerate':
         return 'Writing the text';
       case 'StudioLMStudioChat':

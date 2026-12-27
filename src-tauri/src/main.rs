@@ -2,7 +2,8 @@
 //!
 //! A local relay on 127.0.0.1:PORT serves the bundled page and forwards every other request (and the
 //! /ws socket) to the chosen ComfyUI. Page and API share one origin, so ComfyUI's origin check
-//! ("Sec-Fetch-Site: cross-site" and Origin != Host are 403) and CORS never come into play.
+//! ("Sec-Fetch-Site: cross-site" and Origin != Host are 403) and CORS never come into play. The relay makes
+//! that check itself (see `allowed`), because it hides the origin of what it forwards.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod engine;
@@ -22,6 +23,7 @@ use axum::{
         Query, Request, State,
     },
     http::{header, StatusCode, Uri},
+    middleware::{from_fn, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
@@ -48,10 +50,37 @@ struct Relay {
     launch_cfg: PathBuf,
     log: PathBuf,
     /// the ComfyUI this app started (None when the user runs ComfyUI themselves)
-    child: Arc<Mutex<Option<Child>>>,
+    ours: Arc<Mutex<Option<Ours>>>,
     /// the built-in engine (a private ComfyUI set up by the app) and its setup progress
     engine_dir: PathBuf,
     setup: Arc<Mutex<Setup>>,
+}
+
+struct Ours {
+    child: Child,
+    runs: Runs,
+}
+
+/// What a ComfyUI was started for: its folder, plus the models folder of the built-in engine.
+#[derive(Clone, PartialEq)]
+struct Runs {
+    folder: PathBuf,
+    models: PathBuf,
+}
+
+/// True when our ComfyUI already runs for `wanted`; one that runs for something else is stopped.
+fn keep(ours: &mut Option<Ours>, wanted: &Runs) -> bool {
+    let Some(o) = ours else { return false };
+    // one that exited stays, so the studio can show its exit code and log
+    if o.child.try_wait().ok().flatten().is_some() {
+        return false;
+    }
+    if o.runs != *wanted {
+        launch::stop(&mut o.child);
+        *ours = None;
+        return false;
+    }
+    true
 }
 
 #[derive(Serialize, Default)]
@@ -97,30 +126,33 @@ async fn reachable(relay: &Relay, server: &str) -> bool {
 }
 
 /// Starts ComfyUI from the saved folder unless one is already answering (EZi, a .bat) or ours is still running.
+/// Ours is replaced when another folder was picked, or other models for the engine; new flags wait for the next start.
 async fn start_comfy(relay: &Relay) -> Result<(), String> {
     let settings = read_launch(&relay.launch_cfg);
-    let (folder, args) = if settings.engine {
+    let (runs, args) = if settings.engine {
         if !engine::installed(&relay.engine_dir) {
             return Ok(()); // the studio shows the setup screen
         }
         engine::add_nodes(&relay.engine_dir)?;
-        (relay.engine_dir.clone(), format!("{} {}", settings.args, engine::args(&relay.engine_dir, &settings.models)))
+        (Runs { folder: relay.engine_dir.clone(), models: PathBuf::from(&settings.models) }, format!("{} {}", settings.args, engine::args(&relay.engine_dir, &settings.models)))
     } else if settings.folder.is_empty() {
         return Ok(());
     } else {
-        (PathBuf::from(&settings.folder), settings.args.clone())
+        (Runs { folder: PathBuf::from(&settings.folder), models: PathBuf::new() }, settings.args.clone())
     };
     let server = relay.server.read().await.clone();
     let Some(port) = local_port(&server) else { return Err(format!("{server} is another computer, so it can't be started from here")) };
-    if reachable(relay, &server).await {
+    // before asking the address: our old one would answer there too
+    if keep(&mut relay.ours.lock().unwrap(), &runs) || reachable(relay, &server).await {
         return Ok(());
     }
-    let install = launch::find_install(&folder)?;
-    let mut child = relay.child.lock().unwrap();
-    if child.as_mut().is_some_and(|c| c.try_wait().ok().flatten().is_none()) {
+    let install = launch::find_install(&runs.folder)?;
+    let mut ours = relay.ours.lock().unwrap();
+    // another request may have started it meanwhile
+    if keep(&mut ours, &runs) {
         return Ok(());
     }
-    *child = Some(launch::start(&install, &args, port, &relay.log)?);
+    *ours = Some(Ours { child: launch::start(&install, &args, port, &relay.log)?, runs });
     Ok(())
 }
 
@@ -214,7 +246,7 @@ async fn comfy_status(State(relay): State<Relay>) -> Json<serde_json::Value> {
     let settings = read_launch(&relay.launch_cfg);
     let server = relay.server.read().await.clone();
     let up = reachable(&relay, &server).await;
-    let ours = relay.child.lock().unwrap().as_mut().map(|c| c.try_wait().ok().flatten());
+    let ours = relay.ours.lock().unwrap().as_mut().map(|o| o.child.try_wait().ok().flatten());
     // ours: None = not started by the app, Some(None) = still running, Some(Some(code)) = exited
     let (status, log) = match ours {
         Some(None) if up => ("running", None),
@@ -313,6 +345,31 @@ fn is_page_file(path: &str) -> bool {
     path == "/" || path.rsplit('/').next().is_some_and(|name| name.contains('.'))
 }
 
+/// The relay can start programs and passes requests on without their Origin, so ComfyUI can't refuse other
+/// websites itself. Browsers name the site behind a request in Origin and Sec-Fetch-Site; a website that points
+/// its own name at this PC shows it in Host. Programs without a browser send neither and could do all this anyway.
+fn allowed(host: Option<&str>, origin: Option<&str>, site: Option<&str>) -> bool {
+    host == Some(format!("127.0.0.1:{PORT}").as_str())
+        && origin.is_none_or(|o| o == format!("http://127.0.0.1:{PORT}"))
+        && site.is_none_or(|s| matches!(s, "same-origin" | "none"))
+}
+
+async fn guard(req: Request, next: Next) -> Response {
+    let ok = {
+        // a value that isn't plain text counts as another site
+        let get = |name: &str| req.headers().get(name).map(|v| v.to_str().unwrap_or("?"));
+        allowed(get("host"), get("origin"), get("sec-fetch-site"))
+    };
+    if !ok {
+        return (StatusCode::FORBIDDEN, "Only Comfy Studio's own page can use this address").into_response();
+    }
+    next.run(req).await
+}
+
+fn guarded(router: Router) -> Router {
+    router.layer(from_fn(guard))
+}
+
 /// Bundled page files first (GET only), everything else goes to ComfyUI.
 async fn fallback(State(relay): State<Relay>, req: Request) -> Response {
     let path = req.uri().path();
@@ -331,14 +388,66 @@ async fn fallback(State(relay): State<Relay>, req: Request) -> Response {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn page_files_vs_api_paths() {
         for p in ["/", "/index.html", "/assets/index-abc.js", "/icon-512.png", "/manifest.webmanifest"] {
-            assert!(super::is_page_file(p), "{p}");
+            assert!(is_page_file(p), "{p}");
         }
         for p in ["/prompt", "/view", "/system_stats", "/object_info/CLIPLoader", "/upload/image"] {
-            assert!(!super::is_page_file(p), "{p}");
+            assert!(!is_page_file(p), "{p}");
         }
+    }
+
+    #[test]
+    fn only_the_apps_own_page_gets_through() {
+        tauri::async_runtime::block_on(async {
+            let app = guarded(Router::new().route("/__desktop/server", get(|| async { "x" }).post(|| async { "x" })).fallback(|| async { "x" }));
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            tauri::async_runtime::spawn(async move { axum::serve(listener, app).await });
+            let own = "127.0.0.1:51888";
+            let cases: [(&str, &str, &[(&str, &str)], u16); 8] = [
+                ("the window opening the page", own, &[("sec-fetch-site", "none")], 200),
+                ("the page's own requests", own, &[("sec-fetch-site", "same-origin"), ("origin", "http://127.0.0.1:51888")], 200),
+                ("a tool without a browser", own, &[], 200),
+                ("another website", own, &[("sec-fetch-site", "cross-site"), ("origin", "https://example.com")], 403),
+                ("another website, older browser", own, &[("origin", "https://example.com")], 403),
+                ("a sandboxed frame", own, &[("origin", "null")], 403),
+                ("another program's page on this PC", own, &[("sec-fetch-site", "same-site"), ("origin", "http://127.0.0.1:8188")], 403),
+                ("a website whose name points at this PC", "evil.example:51888", &[("sec-fetch-site", "same-origin"), ("origin", "http://evil.example:51888")], 403),
+            ];
+            for path in ["/__desktop/server", "/prompt"] {
+                for (who, host, headers, status) in cases {
+                    let mut req = reqwest::Client::new().post(format!("{base}{path}")).header("host", host);
+                    for (name, value) in headers {
+                        req = req.header(*name, *value);
+                    }
+                    assert_eq!(req.send().await.unwrap().status().as_u16(), status, "{who}: {path}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn another_choice_replaces_our_comfyui() {
+        let runs = |folder: &str, models: &str| Runs { folder: folder.into(), models: models.into() };
+        let start = |cmd: &str, runs: Runs| {
+            let child = std::process::Command::new("cmd.exe").args(["/c", cmd]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().unwrap();
+            Some(Ours { child, runs })
+        };
+        let mut ours = start("ping -n 60 127.0.0.1", runs("engine", "models"));
+        assert!(keep(&mut ours, &runs("engine", "models")), "the same choice keeps it running");
+        assert!(!keep(&mut ours, &runs("engine", "other models")) && ours.is_none(), "other models: stopped");
+
+        ours = start("ping -n 60 127.0.0.1", runs("folder", ""));
+        assert!(!keep(&mut ours, &runs("engine", "models")) && ours.is_none(), "folder to engine: stopped");
+
+        ours = start("exit 3", runs("folder", ""));
+        ours.as_mut().unwrap().child.wait().unwrap();
+        assert!(!keep(&mut ours, &runs("folder", "")), "one that exited must be started again");
+        assert!(!keep(&mut None, &runs("folder", "")));
     }
 }
 
@@ -434,8 +543,8 @@ async fn set_server(State(relay): State<Relay>, body: String) -> Response {
 }
 
 fn main() {
-    let child: Arc<Mutex<Option<Child>>> = Arc::default();
-    let child_on_exit = child.clone();
+    let ours: Arc<Mutex<Option<Ours>>> = Arc::default();
+    let ours_on_exit = ours.clone();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -460,7 +569,7 @@ fn main() {
                 handle: app.handle().clone(),
                 launch_cfg: dir.join("launch.json"),
                 log: dir.join("comfyui.log"),
-                child,
+                ours,
                 // Local, not Roaming: several GB of Python, PyTorch and ComfyUI
                 engine_dir: app.path().app_local_data_dir()?.join("engine"),
                 setup: Arc::default(),
@@ -480,6 +589,7 @@ fn main() {
                 .route("/__desktop/engine/output", post(open_output))
                 .fallback(fallback)
                 .with_state(relay);
+            let router = guarded(router);
             let listener = tauri::async_runtime::block_on(tokio::net::TcpListener::bind(("127.0.0.1", PORT)))
                 .map_err(|e| format!("Port {PORT} is in use by another program, so Comfy Studio cannot start: {e}"))?;
             tauri::async_runtime::spawn(async move {
@@ -499,8 +609,8 @@ fn main() {
             // the ComfyUI this app started goes away with it; one started by EZi or a .bat is left alone
             // shortcut: a Manager "Restart" re-execs ComfyUI as a new process this app no longer tracks, so that one keeps running after exit
             if let RunEvent::Exit = event {
-                if let Some(mut c) = child_on_exit.lock().unwrap().take() {
-                    launch::stop(&mut c);
+                if let Some(mut o) = ours_on_exit.lock().unwrap().take() {
+                    launch::stop(&mut o.child);
                 }
             }
         });

@@ -151,8 +151,7 @@ export function ModelRadios({ label, hint, models, active, disabled, onPick }: {
 }
 
 /**
- * Picks an image (canvas selection, drop, browse or paste) and captions it automatically.
- * While this tab is open, selecting a filmstrip image interrogates that image.
+ * Captions a dropped, browsed or pasted image right away; the image on the canvas is offered with a button.
  */
 export function InterrogatePanel({ onUse }: { onUse: () => void }) {
   const { ref, status, task, caption, previous, error, startedAt, captioner, qwen38Available, queue, activeJobId, setCaption } = useInterrogate();
@@ -288,7 +287,7 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
             <input
               value={change}
               onChange={(e) => setChange(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), applyChange())}
+              onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), e.repeat || applyChange())}
               placeholder="e.g. she wears black shoes"
               aria-label="Change to apply to the prompt"
               className="min-w-0 flex-1 rounded-lg border border-ink-700 bg-ink-950 px-3 py-1.5 text-[13px] text-ink-100 outline-none placeholder:text-ink-500 focus:border-ink-500 pointer-coarse:py-2.5"

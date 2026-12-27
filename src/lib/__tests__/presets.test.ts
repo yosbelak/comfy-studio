@@ -16,16 +16,14 @@ const { useStudio } = await import('@/store/studio');
 const preset = (id: string) => BUILTIN_PRESETS.find((p) => p.id === id)!;
 
 describe('benchmark presets', () => {
-  it('sets the target size and keeps the aspect ratio', () => {
+  it('sets the target size and keeps the aspect ratio as close as H3 can render it', () => {
     useStudio.setState((s) => ({ sampling: { ...s.sampling, h3: { ...s.sampling.h3, width: 1536, height: 2048 } } }));
     useStudio.getState().applyPreset(preset('h3-k2-best'));
     const s = useStudio.getState();
     expect(s.profile).toBe('h3');
     expect(s.megapixels).toBe(4);
     expect(s.h3).toMatchObject({ refine: true, refineDenoise: 0.5, refineSteps: 4, refineScale: 1 });
-    const { width, height } = s.sampling.h3;
-    expect(width / height).toBeCloseTo(0.75, 2);
-    expect((width * height) / 2 ** 20).toBeCloseTo(4, 0);
+    expect(s.sampling.h3).toMatchObject({ width: 1760, height: 2368 }); // 3:4 at 4 MP is 1774×2365
   });
 
   it('only Krea 2 and H3 presets are left', () => {

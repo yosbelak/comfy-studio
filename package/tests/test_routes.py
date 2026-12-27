@@ -73,6 +73,12 @@ async def main():
         for params in ({"filename": "__init__.py", "subfolder": "..", "type": "output"}, {"filename": "a.png", "subfolder": "sub", "type": "models"}):
             r = await client.get("/studio/thumb", params=params)
             assert r.status in (400, 404), (params, r.status)
+        # a phone photo is stored sideways plus a rotation tag: its thumbnail stands upright, as LoadImage shows it
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        Image.new("RGB", (400, 300)).save(os.path.join(TMP, "output", "sub", "phone.jpg"), exif=exif)
+        r = await client.get("/studio/thumb", params={"filename": "phone.jpg", "subfolder": "sub", "type": "output", "size": "200"})
+        assert Image.open(io.BytesIO(await r.read())).size == (150, 200)
         # Qwen3.8 27B LM Studio routes: status + chat validation + mocked completion
         r = await client.get("/studio/llm/status")
         assert r.status == 200, r.status

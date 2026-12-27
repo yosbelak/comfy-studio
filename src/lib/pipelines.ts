@@ -9,6 +9,7 @@
  *   H3 can end in a Krea 2 refine pass (img2img over the decoded image), see buildPrompt.
  */
 import type { ApiPrompt, GenerationRequest, H3ReferenceSlot, ImageRef, Krea2Style, LoraSlot, RefineSettings } from '@/types/comfy';
+import { engineSize, snap } from './text';
 import { detectAnchors, insertBefore, setInputs, spliceLoraChain, validateGraph, type GraphIssue } from './workflowMutator';
 
 export const KREA2_STYLES: Record<Krea2Style, { label: string; suffix: string }> = {
@@ -149,7 +150,7 @@ export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
   // 1. template
   let g: ApiPrompt = r.profile === 'krea2' ? krea2Template(r) : h3Template(r);
   const a = detectAnchors(g);
-  const s = r.sampling;
+  const s = engineSize(r.profile, r.sampling);
 
   // 2. core params
   g = setInputs(g, a.sampler, { seed, steps: s.steps, cfg: s.cfg, sampler_name: s.sampler, scheduler: s.scheduler });
@@ -157,8 +158,6 @@ export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
   if (a.negative && 'text' in g[a.negative].inputs) g = setInputs(g, a.negative, { text: r.negative });
   if (a.latent && 'width' in g[a.latent].inputs) g = setInputs(g, a.latent, { width: s.width, height: s.height, batch_size: s.batch });
   if (r.profile === 'h3') {
-    // the node takes sizes in steps of 32
-    const s32 = (v: number) => Math.max(32, Math.round(v / 32) * 32);
     const refInputs: Record<string, [string, number]> = {};
     const refs = activeH3References(r.h3.references);
     refs.forEach((slot, idx) => {
@@ -168,7 +167,7 @@ export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
       g[id] = { class_type: 'LoadImage', inputs: { image: annotated }, _meta: { title: `Reference ${idx + 1} (<Picture ${idx + 1}>)` } };
       refInputs[`images.image_${idx}`] = [id, 0];
     });
-    g = setInputs(g, 'pos', { prompt: composePositive(r), width: s32(s.width), height: s32(s.height), ...refInputs });
+    g = setInputs(g, 'pos', { prompt: composePositive(r), width: s.width, height: s.height, ...refInputs });
     g = setInputs(g, 'latent', { amount: s.batch });
   }
   if (r.profile === 'krea2' && r.img2img?.image) {
@@ -203,8 +202,8 @@ export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
   // first-stage image, optionally scaled, is encoded with the Krea 2 VAE and run through the full Krea 2
   // graph (LoRAs, attention) at `refineDenoise`
   if (refine) {
-    const width = snap16(s.width * refine.refineScale);
-    const height = snap16(s.height * refine.refineScale);
+    const width = snap(s.width * refine.refineScale);
+    const height = snap(s.height * refine.refineScale);
     const k = buildPrompt(
       {
         ...r,
@@ -236,9 +235,8 @@ export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
     const creativity = r.h3.srCreativity ?? 6;
     const downsizeOn = r.h3.downsizeEnabled ?? true;
     const downsizeMp = r.h3.downsizeMp ?? 4;
-    const inW = refine ? snap16(s.width * refine.refineScale) : Math.max(32, Math.round(s.width / 32) * 32);
-    const inH = refine ? snap16(s.height * refine.refineScale) : Math.max(32, Math.round(s.height / 32) * 32);
-    const inMp = (inW * inH) / 1048576;
+    const grow = refine?.refineScale ?? 1;
+    const inMp = (snap(s.width * grow) * snap(s.height * grow)) / 1048576;
     const capMp = kandinskyInputCapMp(scale, downsizeOn, downsizeMp);
     if (inMp > capMp * 1.05) {
       g.sr_pre = {
@@ -269,8 +267,6 @@ export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
 
   return { prompt: g, issues: validateGraph(g), seed };
 }
-
-const snap16 = (v: number) => Math.max(16, Math.round(v / 16) * 16);
 
 /** Same graph with every node id (and every link to it) prefixed, so two graphs can be merged. */
 function prefixGraph(g: ApiPrompt, p: string): ApiPrompt {

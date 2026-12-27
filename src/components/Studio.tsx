@@ -15,7 +15,7 @@ import {
   saveDesktopComfy,
   setDesktopServer,
 } from '@/services/comfyClient';
-import { cancelAll, generate, initGeneration, loadObjectInfo } from '@/services/generation';
+import { cancelAll, initGeneration, loadObjectInfo } from '@/services/generation';
 import { useRuntime } from '@/store/studio';
 import { Canvas, ImageActions, type Inset } from './Canvas';
 import { DenoisePanel } from './DenoisePanel';
@@ -23,7 +23,7 @@ import { ExpandPanel } from './ExpandPanel';
 import { Filmstrip } from './Filmstrip';
 import { Composer, type Tool } from './Composer';
 import { Gallery } from './Gallery';
-import { useIsMobile, useMediaQuery } from './hooks';
+import { useEscape, useIsMobile, useMediaQuery } from './hooks';
 import { InterrogatePanel } from './InterrogatePanel';
 import { PreferencesPanel } from './PreferencesPanel';
 import { EnginePills, EngineSettings } from './LeftSidebar';
@@ -32,17 +32,12 @@ import { Button, IconButton, Tip } from './ui/primitives';
 export default function Studio() {
   useEffect(() => initGeneration(), []);
 
-  // global shortcuts: Ctrl+Enter generate, Esc cancel (outside dialogs)
+  // Esc cancels the studio's runs, unless a dialog or something else on the page used it to close (Ctrl+Enter: see Composer)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.closest?.('[role=dialog]')) return;
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-        e.preventDefault();
-        void generate(1);
-      } else if (e.key === 'Escape') {
-        const busy = Object.values(useRuntime.getState().jobs).some((j) => j.status === 'running' || j.status === 'queued');
-        if (busy) void cancelAll();
-      }
+      if (e.key !== 'Escape' || e.defaultPrevented || (e.target as HTMLElement)?.closest?.('[role=dialog]')) return;
+      const busy = Object.values(useRuntime.getState().jobs).some((j) => j.status === 'running' || j.status === 'queued');
+      if (busy) void cancelAll();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -133,6 +128,9 @@ function DesktopShell({
   };
   const openDenoise = () => (setPrefsOpen(false), setTool('denoise'), setView('canvas'));
   const panelOpen = !!tool || prefsOpen;
+  const closePanel = () => (setTool(null), setPrefsOpen(false));
+  // beside the image the card is part of the page, so Esc cancels there as usual
+  useEscape(panelOpen && !wide, closePanel);
   const inset: Inset = { t: TOP, r: view === 'canvas' ? 12 + 92 + 12 : 16, b: Math.min(dockH + 4, 240), l: 12 + RAIL + (panelOpen && wide ? 8 + CARD : 0) + 12 };
   const railBtn = (on: boolean) =>
     cn(
@@ -163,7 +161,7 @@ function DesktopShell({
                 <current.icon className="size-4 text-ink-400" />
                 {current.label}
               </h2>
-              <IconButton label="Close panel" onClick={() => (setTool(null), setPrefsOpen(false))}>
+              <IconButton label="Close panel" onClick={closePanel}>
                 <X className="size-4" />
               </IconButton>
             </div>

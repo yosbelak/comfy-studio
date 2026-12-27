@@ -1,12 +1,14 @@
 /**
  * Parse generated `.txt` prompt files into individual prompts for batch queueing.
  * Supports one-per-line lists, blank-line separated paragraphs, and `---` delimited blocks,
- * with optional stripping of LLM list prefixes (`1. `, `2) `, `- `, `Prompt 1: `).
+ * with optional stripping of LLM list prefixes (`1. `, `2) `, `#3 `, `- `, `Prompt 1: `).
+ * Lines that start with `# ` are comments.
  */
 
 export type PromptSplitMode = 'lines' | 'paragraphs' | 'divider';
 
-const NUMBERING_RE = /^(?:(?:prompt|scene|image)\s*#?\d+\s*[:.)-]\s*|\d+\s*[.):-]\s+|[-*•]\s+)/i;
+const COMMENT_RE = /^#+(\s|$)/; // "# note", not "#1 a cat"
+const NUMBERING_RE = /^(?:(?:prompt|scene|image)\s*#?\d+\s*[:.)-]\s*|#\d+[:.)-]?\s+|\d+\s*[.):-]\s+|[-*•]\s+)/i;
 const EQUALS_LINE_RE = /^\s*={3,}(?:.*={3,})?\s*$/;
 const EQUALS_INLINE_RE = /^={3,}[^=\n]*={3,}\s*/;
 const DIVIDER_LINE_RE = /^\s*(?:---+|\*{3,}|={3,}(?:.*={3,})?)\s*$/m;
@@ -54,7 +56,7 @@ export function parsePromptText(
     const lines = rawChunk
       .split('\n')
       .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith('#') && !(stripEquals && EQUALS_LINE_RE.test(l)));
+      .filter((l) => l && !COMMENT_RE.test(l) && !(stripEquals && EQUALS_LINE_RE.test(l)));
     if (!lines.length) continue;
     let prompt = lines.join(' ').replace(/\s+/g, ' ').trim();
     if (stripEquals) {

@@ -11,12 +11,12 @@ import { persist } from 'zustand/middleware';
 import type { ApiPrompt, H3ReferenceSlot, ProfileId } from '@/types/comfy';
 import { newId } from '@/lib/browser';
 import { activeH3References } from '@/lib/pipelines';
-import { useStudio } from '@/store/studio';
+import { browserStorage, useStudio } from '@/store/studio';
 import { cancelJob } from './generation';
 import {
   buildLmStudioChatPrompt,
   type Captioner,
-  currentExpander,
+  currentCaptioner,
   hasLmStudioNode,
   isLmStudioModel,
   lmStudioModelName,
@@ -88,17 +88,21 @@ function unwrapJsonCaption(text: string): string {
   return text;
 }
 
-/** Strip think blocks, JSON wrappers, markdown, a "Prompt:" label, line breaks and wrapping quotes. */
+/** Outside quotes only: quoted text is wording for the image, where "*24*" or "#1" may be meant. */
+const stripMarkdown = (text: string) =>
+  text
+    .split(/(["“][^"“”]*["”])/)
+    .map((part, i) => (i % 2 ? part : part.replace(/^\s*#+\s+/gm, '').replace(/[*`]+|(?<!\w)_+|_+(?!\w)/g, '')))
+    .join('');
+
+/** Quotes around the whole text; not `"OPEN" beside "CLOSED"`, whose second quote closes a word. */
+const unquote = (text: string) => text.trim().replace(/^["“]((?:[^"“”]*|[^"“”]*\s["“].*))["”]$/s, '$1');
+
+/** Strip thinking (also cut off, or without its opening tag), JSON wrappers, markdown, a "Prompt:" label, line breaks and wrapping quotes. */
 export function cleanExpansion(text: string): string {
-  const noThink = text.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
-  const unwrapped = unwrapJsonCaption(noThink);
-  return unwrapped
-    .replace(/[*_#`]+/g, '')
-    .replace(/^\s*(final\s+)?(image\s+)?prompt\s*:\s*/i, '')
-    .replace(/\s*\n+\s*/g, ' ')
-    .trim()
-    .replace(/^["“](.*)["”]$/s, '$1')
-    .trim();
+  const answer = text.replace(/^[\s\S]*<\/think>/, '').replace(/<think>[\s\S]*$/, '').trim();
+  const body = unwrapJsonCaption(answer).replace(/^[\s*_#`]*(final\s+)?(image\s+)?prompt\s*:[\s*_`]*/i, '');
+  return unquote(stripMarkdown(unquote(body))).replace(/\s*\n+\s*/g, ' ').trim();
 }
 
 /** Cut to `max` words, ending on a sentence when one ends past the halfway point. */
@@ -169,6 +173,7 @@ export const useExpand = create<ExpandState>()(
     (): ExpandState => ({ seed: '', result: '', mode: 'auto', status: 'idle', error: '', startedAt: 0, queue: [], activeJobId: null }),
     {
       name: 'comfy-studio-expand',
+      storage: browserStorage,
       partialize: (s) => ({ seed: s.seed, result: s.result, mode: s.mode }),
     },
   ),
@@ -210,7 +215,7 @@ export async function expand(): Promise<void> {
   if (!seed) return;
   let c: Captioner;
   try {
-    c = currentExpander();
+    c = currentCaptioner();
   } catch (e) {
     useExpand.setState({ status: 'error', error: e instanceof Error ? e.message : String(e) });
     return;

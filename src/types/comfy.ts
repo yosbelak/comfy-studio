@@ -321,5 +321,6 @@ export interface GenerationResult {
   /** time per step of the run (model loads, encode, sampling, decode...), in run order */
   timings?: { label: string; ms: number }[];
   request: GenerationRequest;
-  apiPrompt: ApiPrompt;
+  /** the full graph; older library entries drop it to save browser storage */
+  apiPrompt?: ApiPrompt;
 }

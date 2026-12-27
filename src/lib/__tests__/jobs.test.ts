@@ -1,0 +1,149 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { disk, dropConnection, endRun, image, send, server } from './fakeComfy';
+
+type Studio = Awaited<ReturnType<typeof openStudio>>;
+/** What a page load does: fresh modules, the same browser storage. */
+async function openStudio() {
+  vi.resetModules();
+  for (const k of ['__studioPending', '__studioEarly', '__studioWired']) delete (globalThis as Record<string, unknown>)[k];
+  const { useRuntime, useStudio } = await import('@/store/studio');
+  const generation = await import('@/services/generation');
+  const close = generation.initGeneration();
+  await vi.advanceTimersByTimeAsync(50);
+  return { ...generation, close, studio: useStudio, job: (id: string) => useRuntime.getState().jobs[id], rt: useRuntime.getState, library: () => useStudio.getState().history };
+}
+
+let s: Studio;
+beforeEach(async () => {
+  vi.useFakeTimers();
+  disk.clear();
+  Object.assign(server, { running: [], pending: [], history: {}, queued: [] });
+  s = await openStudio();
+  s.studio.getState().setPrompt('positive', 'a cat');
+});
+afterEach(() => {
+  s.close();
+  vi.useRealTimers();
+});
+/** ids of the runs queued so far */
+const ids = () => server.queued.map((q) => q.id);
+const reconnect = async () => {
+  dropConnection();
+  await vi.advanceTimersByTimeAsync(1500);
+};
+
+describe('runs whose events were missed', () => {
+  it('a run that failed while disconnected ends with its own error', async () => {
+    await s.generate(1);
+    const [a] = ids();
+    endRun(a, ['execution_error', { node_id: '3', node_type: 'KSampler', exception_message: 'out of memory' }]);
+    await reconnect();
+    expect(s.job(a).status).toBe('error');
+    expect(s.rt().toast?.text).toBe('KSampler 3: out of memory');
+  });
+
+  it('a run ComfyUI lost in a restart ends as an error', async () => {
+    await s.generate(1);
+    server.pending = [];
+    await reconnect();
+    expect(s.job(ids()[0]).status).toBe('error');
+    expect(s.rt().toast?.text).toMatch(/^ComfyUI no longer has this run/);
+  });
+
+  it('runs still in the queue are kept, and the running one shows as running', async () => {
+    await s.generate(2);
+    const [a, b] = ids();
+    server.running = [a];
+    server.pending = [b];
+    await reconnect();
+    expect([s.job(a).status, s.job(b).status]).toEqual(['running', 'queued']);
+  });
+
+  it('a finished run is filed once, without repeating an image whose event did arrive', async () => {
+    await s.generate(1);
+    const [a] = ids();
+    send('execution_start', { prompt_id: a, timestamp: 1000 });
+    send('executed', { prompt_id: a, node: 'save', output: { images: [image('a.png')] } });
+    endRun(a, ['execution_success', {}], [image('a.png')]);
+    await reconnect();
+    expect(s.library()).toHaveLength(1);
+    expect(s.library()[0].images).toEqual([image('a.png')]);
+    expect(s.library()[0].durationMs).toBe(8000);
+  });
+});
+
+describe('page reload', () => {
+  it('files a render that finished while the page was gone', async () => {
+    await s.generate(1);
+    const [a] = ids();
+    endRun(a, ['execution_success', {}], [image('a.png')]);
+    s.close();
+    s = await openStudio();
+    expect(s.library().map((h) => h.images[0].filename)).toEqual(['a.png']);
+    expect(s.library()[0].request.positive).toBe('a cat');
+    s.close();
+    s = await openStudio();
+    expect(s.library()).toHaveLength(1);
+  });
+
+  it('keeps following a render that is still running, even when its events go to the old page', async () => {
+    await s.generate(1);
+    const [a] = ids();
+    server.running = [a];
+    server.pending = [];
+    s.close();
+    s = await openStudio();
+    expect(s.job(a).status).toBe('running');
+    endRun(a, ['execution_success', {}], [image('a.png')]);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(s.library()).toHaveLength(1);
+  });
+});
+
+describe('automatic caption', () => {
+  const picture = (filename: string) => ({ enabled: true, image: { filename, subfolder: '', type: 'input' as const }, denoise: 0.5, autoCaption: true, caption: '' });
+  // a ComfyUI with every node, but no local caption model: captions are queued through the LM Studio node
+  beforeEach(() => s.rt().set({ objectInfo: new Proxy({ StudioLMStudioChat: {} }, { has: () => true }) as never }));
+  /** answer the caption run that was queued first */
+  const caption = async (text: string) => {
+    await vi.advanceTimersByTimeAsync(0);
+    const id = ids()[0];
+    send('executed', { prompt_id: id, node: 'out', output: { text: [text] } });
+    send('execution_success', { prompt_id: id, timestamp: 1 });
+  };
+
+  it('goes with the picture and settings Generate was pressed with', async () => {
+    s.studio.setState({ img2img: picture('fox.png') });
+    const run = s.generate(1);
+    s.studio.setState({ img2img: picture('car.png'), positive: 'something else' });
+    await caption('a fox');
+    await run;
+    const { prompt } = server.queued[1];
+    expect(prompt.i2i_load.inputs.image).toBe('fox.png [input]');
+    expect(prompt.pos.inputs.text).toBe('a fox, a cat');
+    expect(s.studio.getState().img2img.caption).toBe('');
+  });
+
+  it('is written once for a batch and used by every run', async () => {
+    s.studio.setState({ img2img: picture('fox.png') });
+    const run = s.generateBatch(['in snow', 'at night']);
+    await caption('a fox');
+    expect(await run).toBe(2);
+    expect(server.queued.slice(1).map((q) => q.prompt.pos.inputs.text)).toEqual(['a fox, in snow', 'a fox, at night']);
+    expect(s.studio.getState().img2img.caption).toBe('a fox');
+  });
+});
+
+describe('Kandinsky upscale', () => {
+  it('sizes its input from the real picture, not from the sampling size', async () => {
+    vi.stubGlobal('Image', class { src = ''; naturalWidth = 4096; naturalHeight = 4096; decode = async () => {}; });
+    const combo = (name: string, files: string[]) => ({ input: { required: { [name]: [files] } } });
+    s.rt().set({ objectInfo: { KandinskyImageSRUpscale: {}, KandinskyImageSRLoader: combo('model', ['sr']), VAELoader: combo('vae_name', ['ae.safetensors']) } as never });
+    s.useUpscale.setState({ kandinskyScale: '2x' });
+    const request = s.studio.getState().buildRequest();
+    request.sampling = { ...request.sampling, width: 2048, height: 2048 };
+    await s.upscale(image('master.png'), request);
+    expect(server.queued[0].prompt.sr_pre?.inputs.megapixels).toBe(6);
+    vi.unstubAllGlobals();
+  });
+});

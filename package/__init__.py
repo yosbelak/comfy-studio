@@ -7,7 +7,7 @@ from pathlib import Path
 
 import folder_paths
 from aiohttp import web
-from PIL import Image
+from PIL import Image, ImageOps
 from server import PromptServer
 
 HERE = os.path.dirname(os.path.realpath(__file__))
@@ -49,7 +49,7 @@ def _make_thumb(src, out, size):
     os.makedirs(THUMB_DIR, exist_ok=True)
     with Image.open(src) as im:
         im.draft("RGB", (size, size))  # JPEG decodes straight at a reduced scale
-        im = im.convert("RGB")
+        im = ImageOps.exif_transpose(im).convert("RGB")  # phone photos: upright, as LoadImage loads them
         im.thumbnail((size, size), Image.LANCZOS)
         tmp = out + ".tmp"
         im.save(tmp, "WEBP", quality=80)
@@ -77,7 +77,8 @@ async def studio_thumb(request):
     except ValueError:
         raise web.HTTPBadRequest(text="bad size")
     st = os.stat(path)
-    out = os.path.join(THUMB_DIR, hashlib.sha1(f"{path}|{st.st_mtime_ns}|{size}".encode()).hexdigest() + ".webp")
+    # "2": bump when thumbnails change, with the v= in the web app's thumbUrl (browsers keep them for a year)
+    out = os.path.join(THUMB_DIR, hashlib.sha1(f"2|{path}|{st.st_mtime_ns}|{size}".encode()).hexdigest() + ".webp")
     if not os.path.isfile(out):
         await asyncio.get_running_loop().run_in_executor(None, _make_thumb, path, out, size)
     # the key includes the file's mtime, so a cached thumbnail never goes stale

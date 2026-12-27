@@ -18,7 +18,7 @@ import {
   selectExpandJob,
   useExpand,
 } from '@/services/expand';
-import { captionerLabel, expanderOptions, isLmStudioModel, pickExpander, refreshQwen38Status, useInterrogate } from '@/services/interrogate';
+import { captionerLabel, interrogatorOptions, isLmStudioModel, pickCaptioner, refreshQwen38Status, useInterrogate } from '@/services/interrogate';
 import { useRuntime, useStudio } from '@/store/studio';
 import { useCombo } from './hooks';
 import { ModelRadios, WorkQueueList } from './InterrogatePanel';
@@ -43,8 +43,8 @@ export function ExpandPanel({ onUse }: { onUse: () => void }) {
   const captioner = useInterrogate((s) => s.captioner);
   const qwen38Available = useInterrogate((s) => s.qwen38Available);
   const clips = useCombo('CLIPLoader', 'clip_name');
-  const models = useMemo(() => expanderOptions(clips, qwen38Available).map((c) => c.clip_name), [clips, qwen38Available]);
-  const activeModel = useMemo(() => pickExpander(clips, captioner, qwen38Available)?.clip_name, [clips, captioner, qwen38Available]);
+  const models = useMemo(() => interrogatorOptions(clips, qwen38Available).map((c) => c.clip_name), [clips, qwen38Available]);
+  const activeModel = useMemo(() => pickCaptioner(clips, captioner, qwen38Available)?.clip_name, [clips, captioner, qwen38Available]);
   const active = !!activeModel;
   const lmTag = activeModel && isLmStudioModel(activeModel) ? ` (${captionerLabel(activeModel)})` : '';
   const positive = useStudio((s) => s.positive);
@@ -139,7 +139,7 @@ export function ExpandPanel({ onUse }: { onUse: () => void }) {
           <textarea
             value={seed}
             onChange={(e) => useExpand.setState({ seed: e.target.value })}
-            onKeyDown={(e) => (e.ctrlKey || e.metaKey) && e.key === 'Enter' && (e.preventDefault(), e.stopPropagation(), run())}
+            onKeyDown={(e) => (e.ctrlKey || e.metaKey) && e.key === 'Enter' && (e.preventDefault(), e.stopPropagation(), e.repeat || run())}
             rows={3}
             placeholder={
               resolved === 'h3-ref'

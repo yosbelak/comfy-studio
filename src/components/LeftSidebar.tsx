@@ -371,7 +371,7 @@ export function PresetList() {
             autoFocus
             value={naming}
             onChange={(e) => setNaming(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && setNaming(null)}
+            onKeyDown={(e) => e.key === 'Escape' && (e.preventDefault(), setNaming(null))}
             placeholder="Preset name"
             className="h-7 min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-900 px-2 text-[12px] outline-none focus:border-ink-500"
           />

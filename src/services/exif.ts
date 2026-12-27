@@ -1,12 +1,13 @@
 /**
- * Preferences for the camera-EXIF JPG that ComfyUI-DSLRExif saves next to every PNG.
+ * Preferences for the camera-EXIF JPG that ComfyUI-DSLRExif saves instead of the PNG.
  * Applies to renders queued from now on; files already saved keep their EXIF.
  */
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import { browserStorage } from '@/store/studio';
 
 export interface ExifPrefs {
-  /** save the JPG twin at all */
+  /** off = plain PNG without camera EXIF */
   enabled: boolean;
   /** a preset from the node's camera list ("ComfyUI" = no real camera) */
   camera: string;
@@ -21,7 +22,7 @@ export interface ExifPrefs {
 // the values the studio always sent before Preferences existed
 export const EXIF_DEFAULTS: ExifPrefs = { enabled: true, camera: 'ComfyUI', iso: 100, shutter: '1/250', aperture: 2.8, focalLength: 35, artist: '', quality: 95 };
 
-export const useExif = create<ExifPrefs>()(persist(() => EXIF_DEFAULTS, { name: 'comfy-studio-exif' }));
+export const useExif = create<ExifPrefs>()(persist(() => EXIF_DEFAULTS, { name: 'comfy-studio-exif', storage: browserStorage }));
 
 /** The node feeds shutter to Python's Fraction(): "1/250" or a plain number of seconds ("2", "0.5"). */
 export const validShutter = (s: string) => /^\s*(\d+\/[1-9]\d*|\d+(\.\d+)?)\s*$/.test(s);

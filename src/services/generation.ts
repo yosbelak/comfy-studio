@@ -6,8 +6,8 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { ApiPrompt, GenerationRequest, ImageRef, ProfileId, WsMessage } from '@/types/comfy';
 import { buildKandinskyUpscalePrompt, buildPrompt, buildUpscalePrompt, pickKandinskySR, pickSeedVR2, profileBadge, type ColorCorrection } from '@/lib/pipelines';
-import { useRuntime, useStudio, type JobState } from '@/store/studio';
-import { comboOptions, comfy, ComfyPromptError } from './comfyClient';
+import { browserStorage, useRuntime, useStudio, type JobState } from '@/store/studio';
+import { comboOptions, comfy, imageSize } from './comfyClient';
 import { exifInputs, useExif } from './exif';
 import { captionFor } from './interrogate';
 import { describeNode, stageTimings } from '@/lib/stages';
@@ -54,6 +54,53 @@ function track<T extends JobEvent>(type: T, fn: (d: Extract<WsMessage, { type: T
   });
 }
 
+// Renders waiting in ComfyUI also live in the tab's sessionStorage, one key each, so a page reload can pick them up again.
+const RUN_KEY = 'comfy-studio.run.';
+type SavedRun = Pick<PendingMeta, 'request' | 'prompt' | 'images' | 'kind'> & Pick<JobState, 'queuedAt' | 'startedAt'>;
+
+function saveRun(promptId: string) {
+  const meta = pending.get(promptId);
+  const job = useRuntime.getState().jobs[promptId];
+  // text jobs answer a callback of the page that asked, which a reload can't bring back
+  if (!meta || !job || meta.onFinish) return;
+  const run: SavedRun = { request: meta.request, prompt: meta.prompt, images: meta.images, kind: meta.kind, queuedAt: job.queuedAt, startedAt: job.startedAt };
+  try {
+    sessionStorage.setItem(RUN_KEY + promptId, JSON.stringify(run));
+  } catch {
+    // storage blocked or full: only a reload would lose sight of this run
+  }
+}
+
+function forgetRun(promptId: string) {
+  try {
+    sessionStorage.removeItem(RUN_KEY + promptId);
+  } catch {
+    // storage blocked: nothing was saved either
+  }
+}
+
+function restoreRuns() {
+  const jobs: Record<string, JobState> = {};
+  try {
+    const ids = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i)!).filter((k) => k.startsWith(RUN_KEY)).map((k) => k.slice(RUN_KEY.length));
+    for (const id of ids) {
+      if (pending.has(id)) continue;
+      const { queuedAt, startedAt, ...meta } = JSON.parse(sessionStorage.getItem(RUN_KEY + id)!) as SavedRun;
+      pending.set(id, meta);
+      jobs[id] = { promptId: id, status: startedAt ? 'running' : 'queued', queuedAt, startedAt, value: 0, max: 0, kind: meta.kind };
+    }
+  } catch {
+    // storage blocked: nothing to restore
+  }
+  const restored = Object.values(jobs).sort((a, b) => a.queuedAt - b.queuedAt);
+  if (!restored.length) return;
+  useRuntime.setState((s) => ({
+    jobs: { ...s.jobs, ...Object.fromEntries(restored.map((j) => [j.promptId, j])) },
+    activePromptId: restored.find((j) => j.status === 'running')?.promptId ?? s.activePromptId,
+  }));
+  comfy.resume(restored.map((j) => j.promptId));
+}
+
 const MAX_SEED = 2 ** 50;
 const randomSeed = () => Math.floor(Math.random() * MAX_SEED);
 
@@ -68,9 +115,11 @@ export function initGeneration(): () => void {
   offs.push(
     comfy.on('status', (d) => rt().set({ queueRemaining: d.status.exec_info.queue_remaining })),
     track('execution_start', (d) => {
+      if (rt().jobs[d.prompt_id]?.status === 'running') return; // repeated when the client catches up
       rt().patchJob(d.prompt_id, { status: 'running', startedAt: d.timestamp || Date.now() });
       rt().set({ activePromptId: d.prompt_id });
       pending.get(d.prompt_id)?.onStart?.();
+      saveRun(d.prompt_id);
     }),
     track('execution_cached', (d) => rt().patchJob(d.prompt_id, { cached: d.nodes.length })),
     track('executing', (d) => {
@@ -97,15 +146,16 @@ export function initGeneration(): () => void {
     track('executed', (d) => {
       const meta = pending.get(d.prompt_id);
       if (!meta) return;
-      const imgs = (d.output.images ?? []).filter((i) => i.type === 'output');
-      meta.images.push(...imgs);
+      const have = new Set(meta.images.map((i) => comfy.viewUrl(i)));
+      meta.images.push(...(d.output.images ?? []).filter((i) => i.type === 'output' && !have.has(comfy.viewUrl(i))));
+      saveRun(d.prompt_id);
       if (d.node === 'out') {
         const txt = (d.output.text as string[] | undefined)?.[0];
         if (txt !== undefined) meta.text = String(txt);
       }
     }),
-    track('execution_success', (d) => finish(d.prompt_id, 'done')),
-    track('execution_error', (d) => finish(d.prompt_id, 'error', `${d.node_type || 'node'} ${d.node_id}: ${d.exception_message}`)),
+    track('execution_success', (d) => finish(d.prompt_id, 'done', undefined, d.timestamp)),
+    track('execution_error', (d) => finish(d.prompt_id, 'error', d.node_type ? `${d.node_type} ${d.node_id}: ${d.exception_message}` : d.exception_message)),
     track('execution_interrupted', (d) => finish(d.prompt_id, 'interrupted')),
   );
 
@@ -119,6 +169,7 @@ export function initGeneration(): () => void {
     }),
   );
 
+  restoreRuns();
   comfy.connect();
   void loadObjectInfo();
 
@@ -139,12 +190,14 @@ export async function loadObjectInfo(force = false) {
   }
 }
 
-function finish(promptId: string, status: 'done' | 'error' | 'interrupted', error?: string) {
+/** `endedAt`: ComfyUI's clock, like the job's startedAt */
+function finish(promptId: string, status: 'done' | 'error' | 'interrupted', error?: string, endedAt = Date.now()) {
   const meta = pending.get(promptId);
   const rt = useRuntime.getState();
   const job = rt.jobs[promptId];
   if (!meta || !job) return;
   pending.delete(promptId);
+  forgetRun(promptId);
   rt.patchJob(promptId, { status, error });
   if (rt.activePromptId === promptId) {
     if (rt.previewUrl) URL.revokeObjectURL(rt.previewUrl);
@@ -190,7 +243,7 @@ function finish(promptId: string, status: 'done' | 'error' | 'interrupted', erro
     profile: req.profile,
     badge: meta.kind === 'upscale' ? (meta.prompt.sr_upscale ? 'KANDINSKY-SR' : 'UPSCALE') : profileBadge(req),
     createdAt: Date.now(),
-    durationMs: job.startedAt ? Date.now() - job.startedAt : 0,
+    durationMs: job.startedAt ? Math.max(0, endedAt - job.startedAt) : 0,
     timings: stageTimings(job.stages ?? [], Date.now()),
     request: req,
     apiPrompt: meta.prompt,
@@ -236,43 +289,56 @@ async function enqueue(graph: ApiPrompt, request: GenerationRequest | null, kind
   useRuntime.setState((s) => ({
     jobs: { ...s.jobs, [res.prompt_id]: { promptId: res.prompt_id, status: 'queued', queuedAt: Date.now(), value: 0, max: 0, kind } },
   }));
+  saveRun(res.prompt_id);
   const missed = early.get(res.prompt_id);
   early.delete(res.prompt_id);
   missed?.forEach((replay) => replay());
   return res.prompt_id;
 }
 
-/** Build and queue `count` runs with the current studio settings ('denoise': the Denoise tool's Krea 2 pass over its picked image). */
-export async function generate(count = 1, mode?: 'denoise'): Promise<void> {
+/** Queue `count` runs of each prompt (null = the prompt box) and return how many were queued. */
+async function queueRuns(prompts: (string | null)[], count: number, mode?: 'denoise'): Promise<number> {
   const rt = useRuntime.getState();
   rt.set({ followLive: true });
+  let queued = 0;
   try {
-    const first = useStudio.getState().buildRequest(mode);
-    if (mode && !first.img2img) throw new Error('Pick an image to denoise first.');
+    // one copy for every run: captioning takes seconds, and the picture or the settings may change meanwhile
+    const base = useStudio.getState().buildRequest(mode);
+    if (mode && !base.img2img) throw new Error('Pick an image to denoise first.');
     // Krea 2 image-to-image: caption the picture once (cached) before queueing the renders;
     // a studio image picked from the canvas arrives with its own prompt as the caption
-    const i2i = first.img2img;
+    const i2i = base.img2img;
     if (i2i?.autoCaption && i2i.image && !i2i.caption.trim()) {
       rt.notify('info', 'Captioning the input image…');
-      useStudio.getState().updateImg2Img({ caption: await captionFor(i2i.image) });
+      i2i.caption = await captionFor(i2i.image);
+      const now = useStudio.getState().img2img;
+      if (now.image && comfy.viewUrl(now.image) === comfy.viewUrl(i2i.image) && !now.caption.trim()) useStudio.getState().updateImg2Img({ caption: i2i.caption });
     }
-    for (let i = 0; i < count; i++) {
-      const seed = nextSeed(first.profile);
-      const request = useStudio.getState().buildRequest(mode);
-      request.sampling.seed = seed;
-      const { prompt, issues } = buildPrompt(request, seed);
-      if (issues.length) throw new Error(`Graph invalid: ${issues.map((x) => `${x.node}.${x.input ?? ''} ${x.message}`).join('; ')}`);
-      const info = useRuntime.getState().objectInfo;
-      if (info) {
-        const missing = [...new Set(Object.values(prompt).map((n) => n.class_type).filter((cls) => !(cls in info)))];
-        if (missing.length) throw new Error(`Missing ComfyUI node${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}. Install the required custom node pack or disable that stage in Settings.`);
+    for (const positive of prompts) {
+      for (let i = 0; i < count; i++) {
+        const seed = nextSeed(base.profile);
+        const request: GenerationRequest = { ...base, positive: positive ?? base.positive, sampling: { ...base.sampling, seed } };
+        const { prompt, issues } = buildPrompt(request, seed);
+        if (issues.length) throw new Error(`Graph invalid: ${issues.map((x) => `${x.node}.${x.input ?? ''} ${x.message}`).join('; ')}`);
+        const info = useRuntime.getState().objectInfo;
+        if (info) {
+          const missing = [...new Set(Object.values(prompt).map((n) => n.class_type).filter((cls) => !(cls in info)))];
+          if (missing.length) throw new Error(`Missing ComfyUI node${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}. Install the required custom node pack or disable that stage in Settings.`);
+        }
+        if (request.sampling.seedMode === 'random') useStudio.getState().updateSampling({ seed }, base.profile);
+        await enqueue(prompt, request, 'generate');
+        queued++;
       }
-      if (request.sampling.seedMode === 'random') useStudio.getState().updateSampling({ seed }, first.profile);
-      await enqueue(prompt, request, 'generate');
     }
   } catch (e) {
-    rt.notify('error', e instanceof ComfyPromptError ? e.message : (e as Error).message);
+    rt.notify('error', (e as Error).message);
   }
+  return queued;
+}
+
+/** Build and queue `count` runs with the current studio settings ('denoise': the Denoise tool's Krea 2 pass over its picked image). */
+export async function generate(count = 1, mode?: 'denoise'): Promise<void> {
+  await queueRuns([null], count, mode);
 }
 
 /** Queue a batch of imported `.txt` prompts using the active studio engine and settings (`runsPerPrompt` runs each). */
@@ -280,33 +346,9 @@ export async function generateBatch(prompts: string[], runsPerPrompt = 1): Promi
   const clean = prompts.map((p) => p.trim()).filter(Boolean);
   if (!clean.length) return 0;
   const runs = Math.max(1, Math.min(32, Math.round(runsPerPrompt)));
-  const rt = useRuntime.getState();
-  rt.set({ followLive: true });
-  let queued = 0;
-  try {
-    const first = useStudio.getState().buildRequest();
-    const info = rt.objectInfo;
-    for (const positive of clean) {
-      for (let i = 0; i < runs; i++) {
-        const seed = nextSeed(first.profile);
-        const request = useStudio.getState().buildRequest();
-        request.positive = positive;
-        request.sampling.seed = seed;
-        const { prompt, issues } = buildPrompt(request, seed);
-        if (issues.length) throw new Error(`Graph invalid: ${issues.map((x) => `${x.node}.${x.input ?? ''} ${x.message}`).join('; ')}`);
-        if (info) {
-          const missing = [...new Set(Object.values(prompt).map((n) => n.class_type).filter((cls) => !(cls in info)))];
-          if (missing.length) throw new Error(`Missing ComfyUI node${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}. Install the required custom node pack or disable that stage in Settings.`);
-        }
-        if (request.sampling.seedMode === 'random') useStudio.getState().updateSampling({ seed }, first.profile);
-        await enqueue(prompt, request, 'generate');
-        queued++;
-      }
-    }
-    rt.notify('info', `Queued ${clean.length} prompt${clean.length === 1 ? '' : 's'}${runs > 1 ? ` × ${runs} (${queued} runs)` : ''}`);
-  } catch (e) {
-    rt.notify('error', e instanceof ComfyPromptError ? e.message : (e as Error).message);
-  }
+  const queued = await queueRuns(clean, runs);
+  if (queued === clean.length * runs)
+    useRuntime.getState().notify('info', `Queued ${clean.length} prompt${clean.length === 1 ? '' : 's'}${runs > 1 ? ` × ${runs} (${queued} runs)` : ''}`);
   return queued;
 }
 
@@ -323,7 +365,6 @@ export interface UpscalePrefs {
   kandinskyDownsize: boolean;
   kandinskyDownsizeMp: number;
 }
-// what the Upscale button always did before these options existed
 export const UPSCALE_DEFAULTS: UpscalePrefs = {
   engine: 'kandinsky',
   shortSide: 2160,
@@ -336,6 +377,7 @@ export const UPSCALE_DEFAULTS: UpscalePrefs = {
 export const useUpscale = create<UpscalePrefs>()(
   persist(() => UPSCALE_DEFAULTS, {
     name: 'comfy-studio-upscale',
+    storage: browserStorage,
     version: 2,
     migrate: (persisted) => ({ ...UPSCALE_DEFAULTS, ...(persisted as Partial<UpscalePrefs>) }),
   }),
@@ -353,7 +395,9 @@ export async function upscale(ref: ImageRef, request: GenerationRequest | null, 
           ? pickKandinskySR(comboOptions(info, 'KandinskyImageSRLoader', 'model'), comboOptions(info, 'VAELoader', 'vae_name'))
           : null;
       if (!models) throw new Error('Kandinsky SR needs ComfyUI-KandinskySR, kandinsky_image_sr_2.0 in diffusion_models/kandinsky-sr/, and ae.safetensors in vae/.');
-      const sourceMp = request?.sampling ? (request.sampling.width * request.sampling.height) / 1048576 : undefined;
+      // the file can be larger than the sampling size (SR pass); without it, that size is the best guess
+      const size = await imageSize(ref).catch(() => request?.sampling);
+      const sourceMp = size && (size.width * size.height) / 1048576;
       await enqueue(
         buildKandinskyUpscalePrompt(
           ref,

@@ -5,7 +5,7 @@ import { ChevronDown, Dice5, Eye, EyeOff, GripVertical, Layers, Lock, Monitor, P
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { effectiveLoras } from '@/lib/pipelines';
-import { ASPECTS, SCREENS, dimsForAspect, estimateTokens, matchAspect, screenSize, snap, adjustEmphasis } from '@/lib/text';
+import { ASPECTS, SCREENS, SIZE_STEP, dimsForAspect, estimateTokens, matchAspect, screenSize, snap, adjustEmphasis } from '@/lib/text';
 import { useStudio } from '@/store/studio';
 import type { GenerationRequest, LoraSlot, ProfileId, SeedMode } from '@/types/comfy';
 import { PROFILE_META, isH3File, isKrea2File, useCombo } from './hooks';
@@ -293,18 +293,11 @@ export function SamplingControls() {
   );
 }
 
-export function SamplingPanel() {
-  return (
-    <Section title="Sampling" defaultOpen={false}>
-      <SamplingControls />
-    </Section>
-  );
-}
-
 // -------------------------------------------------------------- dimensions
 
 export function DimensionsPanel() {
   const s = useStudio((st) => st.sampling[st.profile]);
+  const step = useStudio((st) => SIZE_STEP[st.profile]);
   const update = useStudio((st) => st.updateSampling);
   const mp = useStudio((st) => st.megapixels);
   const setMp = useStudio((st) => st.setMegapixels);
@@ -312,12 +305,14 @@ export function DimensionsPanel() {
   const [showCustom, setShowCustom] = useState(false);
   const current = matchAspect(s.width, s.height);
 
-  const pick = (aw: number, ah: number, megapixels = mp) => update(dimsForAspect(aw, ah, megapixels, 16));
+  const pick = (aw: number, ah: number, megapixels = mp) => update(dimsForAspect(aw, ah, megapixels, step));
   const onMp = (v: number) => {
     setMp(v);
-    if (linked) pick(s.width, s.height, v);
+    // from the exact ratio when there is one: rounded sides would drift further with every slider step
+    const a = ASPECTS.find((x) => x.id === current);
+    if (linked) pick(a?.w ?? s.width, a?.h ?? s.height, v);
   };
-  const side = (v: number) => Math.min(16384, Math.max(256, snap(v)));
+  const side = (v: number) => Math.min(16384, Math.max(256, snap(v, step)));
   const onSide = (which: 'width' | 'height', v: number) => {
     const a = side(v);
     if (!linked) return update({ [which]: a });
@@ -380,7 +375,7 @@ export function DimensionsPanel() {
           <div className="space-y-3 rounded-lg border border-white/[0.06] bg-ink-950/50 p-2.5">
             <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Screen size">
               {SCREENS.map((d) => {
-                const { width, height } = screenSize(d.native);
+                const { width, height } = screenSize(d.native, step);
                 const on = (s.width === width && s.height === height) || (s.width === height && s.height === width);
                 const Icon = d.id === 'monitor' ? Monitor : d.id === 'tablet' ? Tablet : Smartphone;
                 return (
@@ -410,14 +405,14 @@ export function DimensionsPanel() {
             <div className="grid grid-cols-[1fr_auto_1fr_auto] items-end gap-1.5">
               <div>
                 <FieldLabel>Width</FieldLabel>
-                <NumberInput value={s.width} onChange={(w) => onSide('width', w)} min={256} max={16384} step={16} aria-label="Width" />
+                <NumberInput value={s.width} onChange={(w) => onSide('width', w)} min={256} max={16384} step={step} aria-label="Width" />
               </div>
               <IconButton label="Swap" onClick={() => update({ width: s.height, height: s.width })}>
                 <Repeat className="size-3.5 rotate-90" />
               </IconButton>
               <div>
                 <FieldLabel>Height</FieldLabel>
-                <NumberInput value={s.height} onChange={(h) => onSide('height', h)} min={256} max={16384} step={16} aria-label="Height" />
+                <NumberInput value={s.height} onChange={(h) => onSide('height', h)} min={256} max={16384} step={step} aria-label="Height" />
               </div>
               <div>
                 <FieldLabel>Batch</FieldLabel>

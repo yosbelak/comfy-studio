@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildExpandPrompt, capWords, cleanExpansion, countWords, formatExpandUserPrompt, resolveExpandMode, systemPrompt } from '@/services/expand';
-import { buildLmStudioChatPrompt, captionerLabel, captionerSubLabel, expanderOptions, interrogatorOptions, isJoyCaption, isQwen38, JOYCAPTION_ID, JOYCAPTION_MODEL, pickCaptioner, pickExpander, QWEN38_27B_ID, QWEN38_27B_MODEL } from '@/services/interrogate';
+import { buildLmStudioChatPrompt, captionerLabel, captionerSubLabel, interrogatorOptions, isJoyCaption, isQwen38, JOYCAPTION_ID, JOYCAPTION_MODEL, pickCaptioner, QWEN38_27B_ID, QWEN38_27B_MODEL } from '@/services/interrogate';
 
 describe('prompt expander', () => {
   it('cleans labels, markdown, think blocks, JSON wrappers and quotes', () => {
@@ -10,6 +10,19 @@ describe('prompt expander', () => {
         '<think>plan</think>```json\n{"expanded_caption":"The man in <Picture 1> is <Subject 1>. The target image shows <Subject 1> laughing.","target_aspect_ratio":"3:2"}\n```',
       ),
     ).toBe('The man in <Picture 1> is <Subject 1>. The target image shows <Subject 1> laughing.');
+  });
+  it('strips markdown but never touches quoted sign text, numbers or names', () => {
+    expect(cleanExpansion('A **neon** sign reads "OPEN *24* HOURS #1" above a _red_ door, player #10, file snake_case')).toBe(
+      'A neon sign reads "OPEN *24* HOURS #1" above a red door, player #10, file snake_case',
+    );
+    expect(cleanExpansion('## Prompt:\n"A **red** fox"')).toBe('A red fox');
+    expect(cleanExpansion('**"A red fox"**')).toBe('A red fox');
+    expect(cleanExpansion('"A sign reads "OPEN *24*" in neon"')).toBe('A sign reads "OPEN *24*" in neon');
+    expect(cleanExpansion('"OPEN" glows beside "CLOSED"')).toBe('"OPEN" glows beside "CLOSED"');
+  });
+  it('drops thinking that was cut off or lost its opening tag', () => {
+    expect(cleanExpansion('<think>first I will')).toBe('');
+    expect(cleanExpansion('first I will</think>\nA red fox')).toBe('A red fox');
   });
   it('resolves Auto expand mode from active engine and loaded H3 references', () => {
     expect(resolveExpandMode('auto', 'krea2', 0)).toBe('krea2');
@@ -50,13 +63,11 @@ describe('prompt expander', () => {
     expect(p.clip.inputs.clip_name).toBe('qwen3.5_9b.safetensors');
     expect(String(p.gen.inputs.prompt)).toMatch(/Seed:\na cafe$/);
   });
-  it('offers Qwen3.8 27B and JoyCaption Beta One in both Interrogate and Expand', () => {
+  it('offers Qwen3.8 27B and JoyCaption Beta One next to the local models', () => {
     const local = ['qwen3.5_9b_uncensored_int8_convrot.safetensors'];
     expect(interrogatorOptions(local).map((o) => o.clip_name)).toEqual([local[0], QWEN38_27B_ID, JOYCAPTION_ID]);
-    expect(expanderOptions(local).map((o) => o.clip_name)).toEqual([local[0], QWEN38_27B_ID, JOYCAPTION_ID]);
     expect(pickCaptioner(local, QWEN38_27B_ID)?.clip_name).toBe(QWEN38_27B_ID);
     expect(pickCaptioner(local, JOYCAPTION_ID)?.clip_name).toBe(JOYCAPTION_ID);
-    expect(pickExpander(local, JOYCAPTION_ID)?.clip_name).toBe(JOYCAPTION_ID);
     expect(pickCaptioner([], '')?.clip_name).toBe(QWEN38_27B_ID);
     expect(isQwen38(QWEN38_27B_ID)).toBe(true);
     expect(isJoyCaption(JOYCAPTION_ID)).toBe(true);

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { fmtDuration } from '@/lib/text';
 import { useRuntime, useStudio } from '@/store/studio';
-import { badgeColor } from './hooks';
+import { badgeColor, useEscape } from './hooks';
 import { Thumb } from './Thumb';
 import type { Inset } from './Canvas';
 import { Button, Segmented } from './ui/primitives';
@@ -29,12 +29,7 @@ export function Gallery({ onOpen, inset }: { onOpen: () => void; inset?: Inset }
   const done = () => (setSelecting(false), setSel(new Set()));
   // drop ids removed elsewhere (filmstrip, Clear all)
   useEffect(() => setSel((s) => new Set([...s].filter((id) => history.some((h) => h.id === id)))), [history]);
-  useEffect(() => {
-    if (!selecting) return;
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && done();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [selecting]);
+  useEscape(selecting, done);
   const toggle = (id: string) => setSel((s) => (s.has(id) ? (s.delete(id), new Set(s)) : new Set(s.add(id))));
   const remove = (ids: string[]) => {
     if (!confirm(`Remove ${ids.length} image${ids.length === 1 ? '' : 's'} from the library? The files stay in ComfyUI's output folder.`)) return false;

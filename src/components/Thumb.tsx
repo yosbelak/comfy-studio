@@ -8,10 +8,12 @@ import type { ImageRef } from '@/types/comfy';
  * falls back to ComfyUI's own /view preview.
  */
 export function Thumb({ image, size, ...img }: { image: ImageRef; size: number } & ImgHTMLAttributes<HTMLImageElement>) {
+  const src = comfy.thumbUrl(image, size);
   return (
     <img
+      key={src} // a new element per image, so the fallback below works for each one
       {...img}
-      src={comfy.thumbUrl(image, size)}
+      src={src}
       decoding="async"
       onError={(e) => {
         const el = e.currentTarget;

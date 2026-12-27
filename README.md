@@ -38,7 +38,7 @@ Pick an engine, choose a benchmarked preset, drop references or LoRAs, and press
 | **3** | **Benchmarked One-Click Presets** | Built-in RTX 3090 presets for rapid drafts, everyday keepers, zero-LoRA reference lock, crisp 4 MP supersampling, and 16 MP print-grade masters — plus custom user presets. |
 | **4** | **AI Expand & Interrogate** | Expand a few words into a full cinematic Krea 2 or structured H3 Multi-Reference prompt, or interrogate any image with local **Qwen3.5 9B**. |
 | **5** | **Canvas, A/B Split & Denoise** | Zoom, pan, Alt-click A/B split compare, live per-step previews + timings, one-click **SeedVR2** upscale, **Denoise** img2img pass, and **Send to H3 Ref**. |
-| **6** | **LoRA Stack & DSLR EXIF** | Drag-to-reorder LoRA stack with per-slot bypass and strength, plus automatic camera EXIF metadata written into saved JPG copies. |
+| **6** | **LoRA Stack & DSLR EXIF** | Drag-to-reorder LoRA stack with per-slot bypass and strength, plus optional camera EXIF metadata (renders are then saved as JPG instead of PNG). |
 | **7** | **Library & Multi-Device** | Full render library with Favorites, Reuse, and bulk delete. Runs as a ComfyUI node (`/studio/`), standalone Windows Tauri desktop app, or installable phone/tablet web app. |
 
 ---
@@ -142,7 +142,7 @@ tailscale serve --https=443 off                           # undo
 
 ### How the graph is built
 ```text
-Loader ─▶ [distill LoRA] ─▶ LoRA 1 … LoRA N ─▶ Shift ─▶ SLG ─▶ Attention ─▶ KSampler ─▶ [Krea 2 Refine] ─▶ [Kandinsky SR 2.0]
+Loader ─▶ [distill LoRA] ─▶ LoRA 1 … LoRA N ─▶ Shift ─▶ Attention ─▶ KSampler ─▶ [Krea 2 Refine] ─▶ [Kandinsky SR 2.0]
 ```
 - **Krea 2 Turbo** uses `ConditioningZeroOut` at CFG 1 with optional comfy-kitchen int8 attention (~20% faster on RTX 3090). **RAW** encodes a real negative prompt.
 - **H3 Image** uses `CLIPLoader(type minimax)` (Qwen3-VL 32B), H3 image VAE, and `MiniMaxH3ImageConditioning` (with optional `<Picture 1..N>` reference conditioning), followed by optional Krea 2 refine and/or `KandinskyImageSRUpscale` (2× / 4×) + Lanczos downsize.

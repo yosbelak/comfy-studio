@@ -8,7 +8,7 @@ import { Button, FieldLabel, ModelPicker, NumberInput, Section, Toggle } from '.
 const num = 'h-7 w-full rounded-md border border-ink-700 bg-ink-900 px-2 font-mono text-[12px] text-ink-100 outline-none focus:border-ink-500 pointer-coarse:h-9';
 const text = 'block w-full rounded-lg border border-ink-700 bg-ink-950 px-3 py-1.5 text-[13px] text-ink-100 outline-none placeholder:text-ink-500 focus:border-ink-500 pointer-coarse:py-2.5';
 
-/** Studio-wide preferences. Today: the camera EXIF written into the JPG copy of future renders. */
+/** Studio-wide preferences. Today: the camera EXIF written into future renders (saved as JPG instead of PNG). */
 export function PreferencesPanel() {
   const p = useExif();
   const set = useExif.setState;

@@ -2,8 +2,8 @@ import * as Popover from '@radix-ui/react-popover';
 import { ArrowUpRight, Braces, Check, ChevronDown, Columns2, Download, Ellipsis, ImagePlus, Maximize, ScanSearch, Undo2, Wand2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { cn } from '@/lib/cn';
-import type { ColorCorrection } from '@/lib/pipelines';
-import { fmtDuration } from '@/lib/text';
+import { buildPrompt, type ColorCorrection } from '@/lib/pipelines';
+import { fmtDuration, SIZE_STEP } from '@/lib/text';
 import { comfy } from '@/services/comfyClient';
 import { upscale, useUpscale, type UpscaleEngine } from '@/services/generation';
 import { useRuntime, useStudio, type JobState } from '@/store/studio';
@@ -394,7 +394,8 @@ function ExportDock({ result, compare, onDenoise }: { result: GenerationResult; 
       durationMs: result.durationMs,
       images: result.images,
       request: result.request,
-      apiPrompt: result.apiPrompt,
+      // older library entries no longer store their graph: rebuild it from the same settings
+      apiPrompt: result.apiPrompt ?? (result.request.profile in SIZE_STEP ? buildPrompt(result.request, result.request.sampling.seed).prompt : undefined),
     };
     try {
       await copyText(JSON.stringify(meta, null, 2));

@@ -1,7 +1,7 @@
 //! The built-in engine: a private ComfyUI (pinned release + its own Python and PyTorch) that the app
 //! sets up on first run, so the studio works on a PC with no ComfyUI install. Every node the studio
-//! sends is core ComfyUI except the DSLR EXIF save, which add_nodes writes in. Models come from a folder the user picks;
-//! an empty one gets the official Krea 2 starter set (download_models).
+//! sends is core ComfyUI except the DSLR EXIF save, which add_nodes writes in, and Kandinsky SR, which the engine
+//! doesn't have. Models come from a folder the user picks; an empty one gets the official Krea 2 starter set (download_models).
 
 use std::{
     fs,
@@ -32,8 +32,8 @@ pub fn output_dir(dir: &Path) -> PathBuf {
     dir.join("output")
 }
 
-// shortcut: compiled in from the main install's node, so rebuild the app after changing that file
-const DSLR_EXIF_NODE: &str = include_str!("../../../ComfyUI/custom_nodes/ComfyUI-DSLRExif/__init__.py");
+// shortcut: a copy of the ComfyUI-DSLRExif node a normal install has, copy it again when that one changes
+const DSLR_EXIF_NODE: &str = include_str!("../nodes/ComfyUI-DSLRExif/__init__.py");
 
 /// Writes the studio's one custom node (Save Image (DSLR EXIF)) before each start, so older engines get it too.
 pub fn add_nodes(dir: &Path) -> Result<(), String> {
@@ -71,6 +71,48 @@ fn unzip(log: &Path, zip: &Path, into: &Path) -> Result<(), String> {
     run(log, "Unpacking", Command::new("tar.exe").arg("-xf").arg(zip).arg("-C").arg(into))
 }
 
+/// Makes `unpacked` the engine's ComfyUI and moves over what the user added to the old one: uploads,
+/// settings, extra nodes, model files. The old copy is only deleted after that, and a run that
+/// stopped halfway is finished by the next one.
+/// shortcut: extra nodes keep their files, but the update makes a new venv, so their own pip packages must be installed again
+fn swap_in(unpacked: &Path, dir: &Path) -> std::io::Result<()> {
+    let (comfy, old) = (dir.join("ComfyUI"), dir.join("ComfyUI-old"));
+    if comfy.is_dir() {
+        move_user_files(&old, &comfy)?;
+        fs::rename(&comfy, &old)?;
+    }
+    fs::rename(unpacked, &comfy)?;
+    move_user_files(&old, &comfy)
+}
+
+fn move_user_files(old: &Path, comfy: &Path) -> std::io::Result<()> {
+    if !old.is_dir() {
+        return Ok(());
+    }
+    for name in ["input", "output", "user", "custom_nodes", "models", "extra_model_paths.yaml"] {
+        move_missing(&old.join(name), &comfy.join(name))?;
+    }
+    fs::remove_dir_all(old)
+}
+
+/// Moves everything in `from` that `to` doesn't have; what both have stays the version in `to`.
+fn move_missing(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !from.exists() {
+        return Ok(());
+    }
+    if !to.exists() {
+        return fs::rename(from, to);
+    }
+    // not through links: their files live somewhere else and aren't deleted with the old copy
+    if fs::symlink_metadata(from)?.is_dir() && to.is_dir() {
+        for e in fs::read_dir(from)? {
+            let e = e?;
+            move_missing(&e.path(), &to.join(e.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
 /// Downloads and installs everything into `dir`. `step` reports progress for the studio.
 /// Safe to rerun after a failure: each step redoes its own work.
 pub fn install(dir: &Path, log: &Path, step: impl Fn(&str)) -> Result<(), String> {
@@ -100,9 +142,8 @@ pub fn install(dir: &Path, log: &Path, step: impl Fn(&str)) -> Result<(), String
     download(log, "Download ComfyUI", &format!("https://github.com/Comfy-Org/ComfyUI/archive/refs/tags/{COMFY_TAG}.zip"), &zip)?;
     let unpacked = dir.join(format!("ComfyUI-{}", COMFY_TAG.trim_start_matches('v')));
     let _ = fs::remove_dir_all(&unpacked);
-    let _ = fs::remove_dir_all(dir.join("ComfyUI"));
     unzip(log, &zip, dir)?;
-    fs::rename(&unpacked, dir.join("ComfyUI")).map_err(|e| format!("Could not set up the ComfyUI folder: {e}"))?;
+    swap_in(&unpacked, dir).map_err(|e| format!("Could not set up the ComfyUI folder: {e}"))?;
 
     step("Installing Python 3.12");
     let venv = dir.join("venv");
@@ -197,6 +238,50 @@ pub fn download_models(models: &Path, log: &Path, step: impl Fn(&str)) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn write(root: &Path, files: &[&str]) {
+        for f in files {
+            let p = root.join(f);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, root.file_name().unwrap().to_string_lossy().as_bytes()).unwrap();
+        }
+    }
+
+    #[test]
+    fn update_keeps_what_the_user_added() {
+        let dir = std::env::temp_dir().join(format!("studio-update-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let (comfy, old, new) = (dir.join("ComfyUI"), dir.join("ComfyUI-old"), dir.join("ComfyUI-9.9"));
+        let shipped = ["main.py", "input/example.png", "custom_nodes/shipped.py", "models/vae/put_vae_here"];
+        write(&comfy, &shipped);
+        write(&comfy, &["comfy/removed_later.py", "input/studio_img2img/fox.png", "user/default/comfy.settings.json", "custom_nodes/MyNode/__init__.py", "models/vae/mine.safetensors", "extra_model_paths.yaml"]);
+        write(&new, &shipped);
+        let read = |f: &str| fs::read_to_string(comfy.join(f)).unwrap_or_default();
+
+        swap_in(&new, &dir).unwrap();
+        for f in ["input/studio_img2img/fox.png", "user/default/comfy.settings.json", "custom_nodes/MyNode/__init__.py", "models/vae/mine.safetensors", "extra_model_paths.yaml"] {
+            assert_eq!(read(f), "ComfyUI", "{f} is kept");
+        }
+        for f in shipped {
+            assert_eq!(read(f), "ComfyUI-9.9", "{f} is the new one");
+        }
+        assert!(!comfy.join("comfy/removed_later.py").exists(), "old program files are gone");
+        assert!(!old.exists() && !new.exists(), "nothing is left behind");
+
+        // an update that stopped after the new copy was in place, before everything had moved over
+        write(&old, &["user/default/workflows/w.json"]);
+        write(&new, &shipped);
+        swap_in(&new, &dir).unwrap();
+        assert_eq!(read("user/default/workflows/w.json"), "ComfyUI-old");
+        assert_eq!(read("input/studio_img2img/fox.png"), "ComfyUI");
+
+        // ... or while there was no ComfyUI folder at all
+        fs::rename(&comfy, &old).unwrap();
+        write(&new, &shipped);
+        swap_in(&new, &dir).unwrap();
+        assert_eq!(read("input/studio_img2img/fox.png"), "ComfyUI");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn empty_vs_own_models_folder() {
