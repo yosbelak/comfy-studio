@@ -186,6 +186,7 @@ describe('text helpers', () => {
     expect(SCREENS.map((d) => screenSize(d.native))).toEqual([
       { width: 2560, height: 1440 },
       { width: 2800, height: 1760 },
+      { width: 1328, height: 2864 },
       { width: 1184, height: 2560 },
     ]);
   });

@@ -85,6 +85,7 @@ export const snap = (v: number, m = 16) => Math.max(m, Math.round(v / m) * m);
 export const SCREENS = [
   { id: 'monitor', label: '1440p', title: '1440p monitor', native: [2560, 1440] },
   { id: 'tablet', label: 'Tab S7+', title: 'Galaxy Tab S7+', native: [2800, 1752] },
+  { id: 'phone-18-pro-max', label: 'iPhone 18 Pro Max', title: 'iPhone 18 Pro Max', native: [1320, 2868] },
   { id: 'phone', label: 'iPhone 15 Pro', title: 'iPhone 15 Pro', native: [1179, 2556] },
 ] as const;
 

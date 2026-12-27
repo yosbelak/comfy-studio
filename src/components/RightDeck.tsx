@@ -378,7 +378,7 @@ export function DimensionsPanel() {
 
         {showCustom && (
           <div className="space-y-3 rounded-lg border border-white/[0.06] bg-ink-950/50 p-2.5">
-            <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Screen size">
+            <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Screen size">
               {SCREENS.map((d) => {
                 const { width, height } = screenSize(d.native);
                 const on = (s.width === width && s.height === height) || (s.width === height && s.height === width);
