@@ -23,12 +23,12 @@ export function Gallery({ onOpen, onDenoise, inset }: { onOpen: () => void; onDe
   const set = useRuntime((s) => s.set);
   const addToDenoise = useRuntime((s) => s.addToDenoise);
   const [favOnly, setFavOnly] = useState(false);
-  const [selecting, setSelecting] = useState(false);
+  const selecting = useRuntime((s) => s.librarySelect);
   const [sel, setSel] = useState<Set<string>>(new Set());
   const list = useMemo(() => (favOnly ? history.filter((h) => h.favorite) : history), [history, favOnly]);
   const totalMs = useMemo(() => list.reduce((t, h) => t + h.durationMs, 0), [list]);
   const current = selectedId ?? history[0]?.id;
-  const done = () => (setSelecting(false), setSel(new Set()));
+  const done = () => (set({ librarySelect: false }), setSel(new Set()));
   // drop ids removed elsewhere (filmstrip, Clear all)
   useEffect(() => setSel((s) => new Set([...s].filter((id) => history.some((h) => h.id === id)))), [history]);
   useEscape(selecting, done);
@@ -68,7 +68,7 @@ export function Gallery({ onOpen, onDenoise, inset }: { onOpen: () => void; onDe
           )}
           {selecting ? (
             <div className="ml-auto flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 font-mono text-[11px] text-ink-400">{sel.size} selected</span>
+              <span className="mr-1 text-[12px] text-ink-400">{sel.size ? `${sel.size} selected` : 'Click images to select them'}</span>
               <Button size="sm" variant="ghost" onClick={() => setSel(new Set(list.map((h) => h.id)))}>
                 All
               </Button>
@@ -90,7 +90,7 @@ export function Gallery({ onOpen, onDenoise, inset }: { onOpen: () => void; onDe
             </div>
           ) : (
             list.length > 0 && (
-              <Button size="sm" className="ml-auto" onClick={() => setSelecting(true)}>
+              <Button size="sm" className="ml-auto" onClick={() => set({ librarySelect: true })}>
                 <Check className="size-3.5" /> Select
               </Button>
             )

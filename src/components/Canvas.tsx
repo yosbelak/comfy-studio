@@ -11,7 +11,7 @@ import type { GenerationResult } from '@/types/comfy';
 import { badgeColor } from './hooks';
 import { Button, FieldLabel, IconButton, Segmented, SliderField, Toggle } from './ui/primitives';
 import { copyText } from '@/lib/browser';
-import { pickForDenoise } from './DenoisePanel';
+import { denoisePictures } from './DenoisePanel';
 import { addImageAsH3Reference } from './H3References';
 import { Thumb } from './Thumb';
 
@@ -436,7 +436,7 @@ function ExportDock({ result, compare, onDenoise }: { result: GenerationResult; 
             </div>
             <button
               type="button"
-              onClick={() => (void pickForDenoise(img, result), onDenoise())}
+              onClick={() => (useRuntime.getState().addToDenoise(denoisePictures([{ ...result, images: [img] }])), onDenoise())}
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-white/[0.06]"
             >
               <Wand2 className="size-3.5 text-ink-400" /> Denoise with Krea 2

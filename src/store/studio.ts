@@ -422,10 +422,14 @@ export interface RuntimeState {
   /** canvas follows the live render; false once the user picks an image, true again on Generate */
   followLive: boolean;
   toast: { kind: 'info' | 'error'; text: string; at: number } | null;
-  /** mass denoise: the pictures listed in the Denoise tool, and how many of a started run are handled so far */
+  /** the pictures in the Denoise tool, how many of a started run are handled so far, and how many the finished run sent */
   denoiseList: DenoisePicture[];
   denoiseProgress: { done: number; total: number } | null;
+  denoiseSent: number;
+  /** add to the list; after a run this starts a new one */
   addToDenoise: (pictures: DenoisePicture[]) => void;
+  /** the Library is in Select mode */
+  librarySelect: boolean;
   set: (patch: Partial<RuntimeState>) => void;
   patchJob: (promptId: string, patch: Partial<JobState>) => void;
   notify: (kind: 'info' | 'error', text: string) => void;
@@ -445,8 +449,13 @@ export const useRuntime = create<RuntimeState>()((set) => ({
   toast: null,
   denoiseList: [],
   denoiseProgress: null,
+  denoiseSent: 0,
   addToDenoise: (pictures) =>
-    set((s) => ({ denoiseList: [...new Map([...s.denoiseList, ...pictures].map((p) => [`${p.image.type}/${p.image.subfolder}/${p.image.filename}`, p])).values()] })),
+    set((s) => ({
+      denoiseSent: 0,
+      denoiseList: [...new Map([...(s.denoiseSent ? [] : s.denoiseList), ...pictures].map((p) => [`${p.image.type}/${p.image.subfolder}/${p.image.filename}`, p])).values()],
+    })),
+  librarySelect: false,
   set: (patch) => set(patch),
   patchJob: (promptId, patch) =>
     set((s) => {

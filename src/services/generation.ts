@@ -313,16 +313,15 @@ async function queueRun(settings: GenerationRequest) {
 }
 
 /** Queue `count` runs of each prompt (null = the prompt box) and return how many were queued. */
-async function queueRuns(prompts: (string | null)[], count: number, mode?: 'denoise'): Promise<number> {
+async function queueRuns(prompts: (string | null)[], count: number): Promise<number> {
   const rt = useRuntime.getState();
   rt.set({ followLive: true });
   let queued = 0;
   try {
     // one copy for every run: captioning takes seconds, and the picture or the settings may change meanwhile
-    const base = useStudio.getState().buildRequest(mode);
-    if (mode && !base.img2img) throw new Error('Pick an image to denoise first.');
+    const base = useStudio.getState().buildRequest();
     // Krea 2 image-to-image: caption the picture once (cached) before queueing the renders;
-    // a studio image picked from the canvas arrives with its own prompt as the caption
+    // a studio image arrives with its own prompt as the caption
     const i2i = base.img2img;
     if (i2i?.autoCaption && i2i.image && !i2i.caption.trim()) {
       rt.notify('info', 'Captioning the input image…');
@@ -342,9 +341,9 @@ async function queueRuns(prompts: (string | null)[], count: number, mode?: 'deno
   return queued;
 }
 
-/** Build and queue `count` runs with the current studio settings ('denoise': the Denoise tool's Krea 2 pass over its picked image). */
-export async function generate(count = 1, mode?: 'denoise'): Promise<void> {
-  await queueRuns([null], count, mode);
+/** Build and queue `count` runs with the current studio settings. */
+export async function generate(count = 1): Promise<void> {
+  await queueRuns([null], count);
 }
 
 /** Queue a batch of imported `.txt` prompts using the active studio engine and settings (`runsPerPrompt` runs each). */
@@ -364,7 +363,7 @@ export async function denoiseSize(ref: ImageRef, maxMp: number) {
   return dimsForAspect(width, height, Math.min((width * height) / 2 ** 20, maxMp), 16);
 }
 
-/** Mass denoise: queue a pass over every picture with the Denoise tool's settings, each at its own size and with its own prompt. */
+/** The Denoise tool: queue a pass over every picture with the same settings, each at its own size and with its own prompt. */
 export async function denoiseAll(pictures: DenoisePicture[]): Promise<number> {
   const rt = useRuntime.getState();
   const total = pictures.length;
@@ -372,7 +371,7 @@ export async function denoiseAll(pictures: DenoisePicture[]): Promise<number> {
   const { img2img, megapixels, buildRequest } = useStudio.getState();
   const base = buildRequest('denoise');
   const before = cancels;
-  rt.set({ followLive: true, denoiseProgress: { done: 0, total } });
+  rt.set({ followLive: true, denoiseSent: 0, denoiseProgress: { done: 0, total } });
   // asked for all at once: ComfyUI then writes every prompt before the first render and swaps models once, not per picture
   const prompts = pictures.map((p) => {
     const prompt = img2img.autoCaption && !p.prompt ? captionFor(p.image) : Promise.resolve(p.prompt);
@@ -398,10 +397,12 @@ export async function denoiseAll(pictures: DenoisePicture[]): Promise<number> {
     }
     rt.set({ denoiseProgress: { done: i + 1, total } });
   }
-  rt.set({ denoiseProgress: null });
-  if (cancels !== before) rt.notify('info', 'Mass denoise stopped');
-  else if (failed.length) rt.notify('error', `Queued ${queued} of ${total} images. Skipped ${failed[0]}${failed.length > 1 ? ` (and ${failed.length - 1} more)` : ''}`);
-  else rt.notify('info', `Queued ${total} image${total === 1 ? '' : 's'} to denoise`);
+  const stopped = cancels !== before;
+  // a list that changed meanwhile holds pictures that were not sent
+  rt.set({ denoiseProgress: null, denoiseSent: !stopped && useRuntime.getState().denoiseList === pictures ? queued : 0 });
+  if (stopped) rt.notify('info', 'Denoise stopped');
+  else if (failed.length) rt.notify('error', `Denoising ${queued} of ${total} image${total === 1 ? '' : 's'}. Skipped ${failed[0]}${failed.length > 1 ? ` (and ${failed.length - 1} more)` : ''}`);
+  else rt.notify('info', `Denoising ${total} image${total === 1 ? '' : 's'}`);
   return queued;
 }
 

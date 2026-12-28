@@ -8,7 +8,7 @@ A creator-studio web UI that runs inside your ComfyUI server. You write a prompt
 - **Canvas:** zoom, pan and A/B split compare. One-click download, SeedVR2 upscale and JSON metadata copy.
 - **Interrogate tab:** pick or paste an image and get a prompt for it from a local Qwen3.5 9B model or LM Studio VLM (Qwen3.8 27B, JoyCaption Beta One).
 - **Expand tab:** turn a short idea into a full Krea 2, H3 or H3 multi-reference prompt with the same local or LM Studio model.
-- **Denoise:** run any image back through Krea 2 at a chosen strength. Mass denoise takes a whole list: drop several images, or use Select in the Library.
+- **Denoise:** run any image back through Krea 2 at a chosen strength. Add one image or many, choose Light, Medium or Strong, and press Denoise.
 - **Preferences tab** (inside Settings on phones): camera EXIF for future renders, which are then saved as JPG instead of PNG. Needs the ComfyUI-DSLRExif node.
 
 ## Install

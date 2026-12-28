@@ -71,11 +71,11 @@ function SettingsContent() {
   return <EngineSettings />;
 }
 
-function ToolContent({ tool }: { tool: Tool }) {
+function ToolContent({ tool, onLibrary }: { tool: Tool; onLibrary: () => void }) {
   if (tool === 'interrogate') return <InterrogatePanel onUse={() => {}} />;
   if (tool === 'expand') return <ExpandPanel onUse={() => {}} />;
   if (tool === 'preferences') return <PreferencesPanel />;
-  if (tool === 'denoise') return <DenoisePanel />;
+  if (tool === 'denoise') return <DenoisePanel onLibrary={onLibrary} />;
   return <SettingsContent />;
 }
 
@@ -92,6 +92,13 @@ function useHeight(initial: number): [(el: HTMLElement | null) => void, number] 
   return [ref, h];
 }
 
+/** Leaving the library ends its Select mode. */
+function useEndSelect(inLibrary: boolean) {
+  useEffect(() => {
+    if (!inLibrary) useRuntime.getState().set({ librarySelect: false });
+  }, [inLibrary]);
+}
+
 /** top of the floating chrome, under the floating top bar */
 const TOP = 60;
 const RAIL = 52;
@@ -100,7 +107,7 @@ const CARD = 340;
 /**
  * Tablet / desktop, floating canvas: the image (or the library) fills the window. Over it float the top bar,
  * the tool rail with the open tool's card (left), the history column (right) and the prompt dock (bottom).
- * From 1280 px the image is fitted beside the open card; below that the card floats over it.
+ * From 1280 px the image is fitted beside the open card; below that the card floats over it and ends above the prompt dock.
  */
 function DesktopShell({
   view,
@@ -127,6 +134,13 @@ function DesktopShell({
     }
   };
   const openDenoise = () => (setPrefsOpen(false), setTool('denoise'), setView('canvas'));
+  /** pick pictures for Denoise; a card that floats over the library would hide half of it */
+  const openLibrary = () => {
+    useRuntime.getState().set({ librarySelect: true });
+    setView('gallery');
+    if (!wide) setTool(null);
+  };
+  useEndSelect(view === 'gallery');
   const panelOpen = !!tool || prefsOpen;
   const closePanel = () => (setTool(null), setPrefsOpen(false));
   // beside the image the card is part of the page, so Esc cancels there as usual
@@ -144,7 +158,7 @@ function DesktopShell({
         {view === 'canvas' ? <Canvas inset={inset} actions={false} onDenoise={openDenoise} /> : <Gallery inset={inset} onOpen={() => setView('canvas')} onDenoise={openDenoise} />}
       </div>
 
-      <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex gap-2" style={{ top: TOP }}>
+      <div className="pointer-events-none absolute left-3 z-20 flex gap-2" style={{ top: TOP, bottom: panelOpen && !wide ? dockH + 8 : 12 }}>
         <nav aria-label="Tools" className="glass pointer-events-auto flex flex-col items-center gap-1 self-start rounded-2xl p-1.5" style={{ width: RAIL }}>
           {TOOLS.map(({ id, label, icon: Icon }) => (
             <Tip key={id} label={label} side="right">
@@ -155,7 +169,7 @@ function DesktopShell({
           ))}
         </nav>
         {panelOpen && current && (
-          <aside aria-label={current.label} className="glass pointer-events-auto flex flex-col overflow-hidden rounded-2xl" style={{ width: CARD }}>
+          <aside aria-label={current.label} className="glass pointer-events-auto flex flex-col overflow-hidden rounded-2xl" style={{ width: CARD, ...(!wide && { background: 'rgb(16 16 19 / 0.97)' }) }}>
             <div className="flex h-11 shrink-0 items-center justify-between border-b border-white/[0.06] pl-4 pr-2">
               <h2 className="flex items-center gap-2 text-[13px] font-semibold">
                 <current.icon className="size-4 text-ink-400" />
@@ -166,7 +180,7 @@ function DesktopShell({
               </IconButton>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              <ToolContent tool={current.id} />
+              <ToolContent tool={current.id} onLibrary={openLibrary} />
             </div>
           </aside>
         )}
@@ -204,6 +218,7 @@ const MOBILE_TABS: { id: MobileView; label: string; icon: typeof Cpu }[] = [
 function MobileViews() {
   const [view, setView] = useState<MobileView>('create');
   const running = useRuntime((s) => Object.values(s.jobs).some((j) => j.status === 'running'));
+  useEndSelect(view === 'gallery');
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
@@ -223,7 +238,7 @@ function MobileViews() {
             <PreferencesPanel />
           </>
         )}
-        {view === 'denoise' && <DenoisePanel />}
+        {view === 'denoise' && <DenoisePanel onLibrary={() => (useRuntime.getState().set({ librarySelect: true }), setView('gallery'))} />}
         {view === 'interrogate' && <InterrogatePanel onUse={() => setView('create')} />}
         {view === 'expand' && <ExpandPanel onUse={() => setView('create')} />}
         {view === 'gallery' && <Gallery onOpen={() => setView('create')} onDenoise={() => setView('denoise')} />}

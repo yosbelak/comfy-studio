@@ -1,71 +1,71 @@
-import { ImagePlus, Trash2, Wand2, X } from 'lucide-react';
-import { useRef, useState, type DragEvent } from 'react';
+import { ImagePlus, Images, Wand2, X } from 'lucide-react';
+import { useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 import { comfy } from '@/services/comfyClient';
-import { denoiseAll, denoiseSize, generate } from '@/services/generation';
+import { cancelAll, denoiseAll, denoiseSize } from '@/services/generation';
 import { useRuntime, useStudio } from '@/store/studio';
-import type { DenoisePicture, GenerationResult, ImageRef } from '@/types/comfy';
+import type { DenoisePicture, GenerationResult } from '@/types/comfy';
 import { LoraStack } from './RightDeck';
 import { Thumb } from './Thumb';
-import { Button, IconButton, Section, SliderField, Toggle } from './ui/primitives';
+import { Button, Section, SliderField, Toggle } from './ui/primitives';
 
-const ownPrompt = (r: GenerationResult) => r.request.positive.trim() || r.request.img2img?.caption || '';
+/** Library entries for the Denoise tool: every image of each, with the prompt it was made with. */
+export const denoisePictures = (results: GenerationResult[]): DenoisePicture[] =>
+  results.flatMap((r) => r.images.map((image) => ({ image, prompt: r.request.positive.trim() || r.request.img2img?.caption || '' })));
 
-/** Library entries for the Denoise tool's list: every image of each, with the prompt it was made with. */
-export const denoisePictures = (results: GenerationResult[]): DenoisePicture[] => results.flatMap((r) => r.images.map((image) => ({ image, prompt: ownPrompt(r) })));
+const STRENGTHS = [
+  { value: 0.25, name: 'Light', does: 'Removes noise. Closest to the original.' },
+  { value: 0.5, name: 'Medium', does: 'Also redraws small details.' },
+  { value: 0.75, name: 'Strong', does: 'Redraws a lot. Faces can change.' },
+];
 
-/**
- * Make `ref` the Denoise tool's image. Krea 2 renders at the picture's own shape and size (capped at the
- * target megapixels). A studio image brings its own prompt, so it needs no caption run.
- */
-export async function pickForDenoise(ref: ImageRef, from?: GenerationResult) {
+const count = (n: number) => `${n} image${n === 1 ? '' : 's'}`;
+
+/** Krea 2's Generate starts from this picture, at its shape and size. */
+async function generateFrom({ image, prompt }: DenoisePicture) {
   const st = useStudio.getState();
-  st.updateImg2Img({ image: ref, caption: from ? ownPrompt(from) : '' });
-  st.updateSampling(await denoiseSize(ref, st.megapixels), 'krea2');
+  st.updateImg2Img({ image, caption: prompt, enabled: true });
+  try {
+    st.updateSampling(await denoiseSize(image, st.megapixels), 'krea2');
+  } catch (e) {
+    useRuntime.getState().notify('error', (e as Error).message);
+  }
 }
 
-/** Pick an image, or a list of them, and denoise with Krea 2 + its LoRA stack. No prompt needed: each is captioned (or reuses its own prompt). */
-export function DenoisePanel() {
+/** Two steps and a button: add pictures, choose how much may change, denoise. Everything else is under More options. */
+export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
   const i = useStudio((s) => s.img2img);
   const update = useStudio((s) => s.updateImg2Img);
-  const size = useStudio((s) => s.sampling.krea2);
-  const steps = useStudio((s) => s.sampling.krea2.steps);
+  const megapixels = useStudio((s) => s.megapixels);
+  const loras = useStudio((s) => s.loras.krea2.filter((l) => l.enabled && l.name).length);
   const history = useStudio((s) => s.history);
   const selectedId = useRuntime((s) => s.selectedId);
-  const notify = useRuntime((s) => s.notify);
   const offline = useRuntime((s) => s.connection !== 'open');
-  const megapixels = useStudio((s) => s.megapixels);
   const list = useRuntime((s) => s.denoiseList);
   const progress = useRuntime((s) => s.denoiseProgress);
+  const sent = useRuntime((s) => s.denoiseSent);
   const add = useRuntime((s) => s.addToDenoise);
+  const notify = useRuntime((s) => s.notify);
   const set = useRuntime((s) => s.set);
   const file = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState(false);
   const [over, setOver] = useState(false);
   const shown = history.find((h) => h.id === selectedId) ?? history[0];
+  const strength = STRENGTHS.reduce((a, b) => (Math.abs(b.value - i.denoise) < Math.abs(a.value - i.denoise) ? b : a));
 
-  /** one file is the tool's image; several, or any file while there is a list, go on the list */
   const upload = async (files: FileList | null) => {
     const images = [...(files ?? [])].filter((f) => f.type.startsWith('image/'));
-    const many = images.length > 1 || list.length > 0;
-    setBusy(true);
+    if (files?.length && !images.length) notify('error', 'Only image files can be denoised.');
+    setAdding(true);
     for (const f of images) {
       try {
         const up = await comfy.uploadImage(f, { subfolder: 'studio_img2img' });
-        const image: ImageRef = { filename: up.name, subfolder: up.subfolder, type: 'input' };
-        if (many) add([{ image, prompt: '' }]);
-        else await pickForDenoise(image);
+        add([{ image: { filename: up.name, subfolder: up.subfolder, type: 'input' }, prompt: '' }]);
       } catch (e) {
         notify('error', `${f.name}: ${(e as Error).message}`);
       }
     }
-    setBusy(false);
-  };
-  const run = async () => {
-    setBusy(true);
-    if (list.length) await denoiseAll(list);
-    else await generate(1, 'denoise');
-    setBusy(false);
+    setAdding(false);
   };
   const drop = {
     onDragOver: (e: DragEvent) => (e.preventDefault(), setOver(true)),
@@ -73,105 +73,153 @@ export function DenoisePanel() {
     onDrop: (e: DragEvent) => (e.preventDefault(), setOver(false), void upload(e.dataTransfer.files)),
   };
 
+  const status = progress
+    ? `Preparing image ${Math.min(progress.done + 1, progress.total)} of ${progress.total}. Keep this page open.`
+    : adding
+      ? 'Adding images…'
+      : offline
+        ? 'ComfyUI is not connected.'
+        : !list.length
+          ? 'Add an image to start.'
+          : sent
+            ? `${count(sent)} sent. Finished images appear in the Library.`
+            : list.length === 1
+              ? 'Makes a new image. Your original is kept.'
+              : `Makes ${list.length} new images. Your originals are kept.`;
+
   return (
     <>
-      <Section
-        title="Image"
-        summary={list.length > 0 && <span className="font-mono text-[10.5px] text-ink-400">{list.length} listed</span>}
+      <Step
+        n={1}
+        title="Add images"
         right={
           list.length > 0 && (
-            <IconButton label="Clear the list" onClick={() => set({ denoiseList: [] })} className="size-6 hover:text-danger">
-              <Trash2 className="size-3" />
-            </IconButton>
+            <Button size="sm" variant="ghost" onClick={() => set({ denoiseList: [], denoiseSent: 0 })}>
+              Clear
+            </Button>
           )
         }
       >
-        <div className="space-y-2">
-          {list.length > 0 ? (
-            <div {...drop} className={cn('grid max-h-80 grid-cols-4 gap-1.5 overflow-y-auto rounded-xl border border-dashed p-1.5', over ? 'border-accent' : 'border-ink-600')}>
+        <div {...drop} className={cn('rounded-xl border border-dashed', over ? 'border-accent bg-white/[0.04]' : 'border-ink-600')}>
+          {list.length ? (
+            <div className="grid max-h-72 grid-cols-3 gap-2 overflow-y-auto p-2 max-md:grid-cols-4">
               {list.map((p) => (
-                <div key={comfy.viewUrl(p.image)} className="group relative aspect-square">
-                  <Thumb image={p.image} size={160} alt={p.image.filename} title={p.image.filename} loading="lazy" className="size-full rounded-md bg-ink-950 object-cover" />
+                <div key={comfy.viewUrl(p.image)} className="relative aspect-square">
+                  <Thumb image={p.image} size={256} alt={p.image.filename} title={p.image.filename} loading="lazy" className="size-full rounded-lg bg-ink-950 object-cover text-[10px]" />
                   <button
-                    aria-label={`Take ${p.image.filename} off the list`}
+                    aria-label={`Remove ${p.image.filename}`}
+                    title="Remove"
                     onClick={() => set({ denoiseList: list.filter((x) => x !== p) })}
-                    className="absolute right-0.5 top-0.5 rounded bg-black/75 p-1 text-white/80 opacity-0 hover:text-white focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent group-hover:opacity-100 pointer-coarse:p-1.5 pointer-coarse:opacity-100"
+                    className="absolute right-1 top-1 flex size-6 items-center justify-center rounded-md bg-black/75 text-white/85 hover:bg-black hover:text-white focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:size-8"
                   >
-                    <X className="size-3" />
+                    <X className="size-3.5" />
                   </button>
                 </div>
               ))}
               <button
                 onClick={() => file.current?.click()}
-                aria-label="Add images"
-                className={cn('flex aspect-square items-center justify-center rounded-md border border-ink-700 text-ink-400 hover:border-ink-500 hover:text-ink-200 focus-visible:outline-2 focus-visible:outline-accent', busy && 'animate-pulse')}
+                className="flex aspect-square flex-col items-center justify-center gap-1 rounded-lg bg-white/[0.04] text-[12px] text-ink-300 hover:bg-white/[0.08] hover:text-ink-100 focus-visible:outline-2 focus-visible:outline-accent"
               >
-                <ImagePlus className="size-4" />
+                <ImagePlus className="size-4" /> Add more
               </button>
             </div>
           ) : (
             <button
               onClick={() => file.current?.click()}
-              {...drop}
-              aria-label={i.image ? 'Replace the image' : 'Choose images'}
-              className={cn(
-                'checker flex aspect-[4/3] w-full items-center justify-center overflow-hidden rounded-xl border border-dashed transition-colors focus-visible:outline-2 focus-visible:outline-accent',
-                over ? 'border-accent' : 'border-ink-600 hover:border-ink-500',
-                busy && 'animate-pulse',
-              )}
+              className="flex h-32 w-full flex-col items-center justify-center gap-1 rounded-xl text-[13px] font-medium text-ink-100 hover:bg-white/[0.03] focus-visible:outline-2 focus-visible:outline-accent"
             >
-              {i.image ? (
-                <Thumb image={i.image} size={768} alt="Image to denoise" className="size-full object-contain" />
-              ) : (
-                <span className="flex flex-col items-center gap-1.5 text-[12px] text-ink-400">
-                  <ImagePlus className="size-5" />
-                  Drop or browse one or more images
-                </span>
-              )}
+              <ImagePlus className="mb-1 size-5 text-ink-300" />
+              Choose images
+              <span className="text-[12px] font-normal text-ink-400 pointer-coarse:hidden">or drop them here, one or many</span>
             </button>
           )}
-          <input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => (void upload(e.target.files), (e.target.value = ''))} />
-          <Button
-            size="sm"
-            variant="ghost"
-            className="w-full"
-            disabled={!shown || busy}
-            onClick={() => shown && (list.length ? add([{ image: shown.images[0], prompt: ownPrompt(shown) }]) : void pickForDenoise(shown.images[0], shown))}
-          >
-            {list.length ? 'Add the image on the canvas' : 'Use the image on the canvas'}
-          </Button>
-          {!list.length && <p className="text-[11px] leading-snug text-ink-500">Mass denoise: drop or browse several images, or use Select in the Library.</p>}
         </div>
-      </Section>
-      <Section title="Denoise">
-        <div className="space-y-3">
-          <SliderField label="Strength" hint="low = stays close to the original" value={i.denoise} onChange={(denoise) => update({ denoise })} min={0.05} max={1} step={0.05} accent="var(--color-k2)" />
-          <Toggle checked={i.autoCaption} onChange={(autoCaption) => update({ autoCaption })} label="Write a prompt from the image" />
-          <p className="-mt-1.5 text-[11px] leading-snug text-ink-500">Images made in the studio reuse their own prompt. Other images are described by the Interrogate model.</p>
-          {i.autoCaption && i.caption && !list.length && (
-            <p className="line-clamp-4 text-[11px] leading-snug text-ink-500" title={i.caption}>
-              {i.caption}
-            </p>
-          )}
-          {!i.autoCaption && <p className="text-[11px] text-ink-500">No prompt at all: Krea 2 only cleans up what is there. Keep the strength low.</p>}
-          <Button variant="primary" size="lg" className="w-full rounded-xl" disabled={(!i.image && !list.length) || offline || busy || !!progress} onClick={() => void run()}>
-            <Wand2 className="size-4" />
-            {progress ? `Queueing ${progress.done} of ${progress.total}…` : list.length ? `Denoise ${list.length} image${list.length === 1 ? '' : 's'}` : 'Denoise with Krea 2'}
-          </Button>
-          {progress && <p className="text-[11px] leading-snug text-ink-400">Missing prompts are written first. Keep this page open until every image is queued.</p>}
-          <p className="font-mono text-[10.5px] text-ink-500">
-            {list.length ? `Each at its own size, up to ${megapixels} MP` : `Output ${size.width}×${size.height}`} · {steps} steps · Krea 2 model and sampler from Settings
+        <input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => (void upload(e.target.files), (e.target.value = ''))} />
+        {history.length > 0 && (
+          <div className="grid grid-cols-2 gap-2">
+            <Button onClick={() => shown && add(denoisePictures([{ ...shown, images: shown.images.slice(0, 1) }]))}>Canvas image</Button>
+            <Button onClick={onLibrary}>
+              <Images className="size-3.5" /> From Library
+            </Button>
+          </div>
+        )}
+      </Step>
+
+      <Step n={2} title="How much may change?">
+        <div role="radiogroup" aria-label="How much may change?" className="space-y-1">
+          {STRENGTHS.map((s) => (
+            <label key={s.name} className={cn('flex cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2 has-focus-visible:outline-2 has-focus-visible:outline-accent', s === strength ? 'bg-white/[0.07]' : 'hover:bg-white/[0.03]')}>
+              <input type="radio" name="denoise-strength" checked={s === strength} onChange={() => update({ denoise: s.value })} className="mt-[3px] size-3.5 shrink-0 accent-k2 outline-none scheme-dark" />
+              <span className="text-[13px] font-medium leading-5 text-ink-100">
+                {s.name}
+                <span className="block text-[12px] font-normal leading-snug text-ink-400">{s.does}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </Step>
+
+      {/* stays in view when the steps don't fit */}
+      <div className="sticky bottom-0 z-10 mt-2 space-y-1.5 border-y border-white/[0.06] bg-[rgb(16_16_19)] px-4 pb-2 pt-3">
+        <Button variant="primary" size="lg" className="w-full rounded-xl" disabled={!list.length || offline || adding || !!progress} onClick={() => void denoiseAll(list)}>
+          <Wand2 className="size-4" />
+          {list.length > 1 ? `Denoise ${count(list.length)}` : 'Denoise'}
+          {sent > 0 && ' again'}
+        </Button>
+        <div className="flex min-h-7 items-center justify-between gap-2">
+          <p role="status" className="text-[12px] leading-snug text-ink-400">
+            {status}
           </p>
+          {progress && (
+            <Button size="sm" onClick={() => void cancelAll()}>
+              Stop
+            </Button>
+          )}
         </div>
-      </Section>
-      {/* inRefine renders without its own section frame */}
-      <div className="border-b border-ink-800/80 px-4 py-3">
-        <LoraStack inRefine note="Your Krea 2 LoRAs. The same list applies to Krea 2 renders and the H3 refine pass." />
       </div>
-      <Section title="Use with Generate" defaultOpen={false} className="border-b-0">
-        <Toggle checked={i.enabled} onChange={(enabled) => update({ enabled })} label="Generate starts from this image when Krea 2 is the engine" />
-        <p className="mt-1.5 text-[11px] leading-snug text-ink-500">The prompt is your prompt box text, after the image's prompt if "Write a prompt from the image" is on. Off: Generate starts from noise as usual.</p>
+
+      <Section
+        title="More options"
+        defaultOpen={false}
+        className="border-b-0"
+        summary={<span className="text-[11.5px] text-ink-400">{[loras > 0 && `${loras} LoRA${loras === 1 ? '' : 's'}`, !i.autoCaption && 'no description', i.enabled && 'used by Generate'].filter(Boolean).join(', ')}</span>}
+      >
+        <div className="space-y-5 pb-2">
+          <SliderField label="Exact strength" value={i.denoise} onChange={(denoise) => update({ denoise })} min={0.05} max={1} step={0.05} accent="var(--color-k2)" />
+          <div>
+            <Toggle checked={i.autoCaption} onChange={(autoCaption) => update({ autoCaption })} label="Describe each image first" />
+            <Note>{i.autoCaption ? 'Tells Krea 2 what is in the picture. Images made here use their own prompt.' : 'Krea 2 gets no description. Light works best then.'}</Note>
+          </div>
+          <LoraStack inRefine />
+          {(i.enabled || list.length === 1) && (
+            <div>
+              <Toggle checked={i.enabled} onChange={(on) => (on ? void generateFrom(list[0]) : update({ enabled: false }))} label="Start Generate from this image too" />
+              <Note>With Krea 2 as the engine, Generate then changes this image instead of starting from nothing.</Note>
+              {i.enabled && i.image && <Thumb image={i.image} size={256} alt="The image Generate starts from" className="mt-2 h-20 rounded-lg" />}
+            </div>
+          )}
+          <Note>Every image keeps its own shape and size, up to {megapixels} MP. The Krea 2 model and steps come from Settings.</Note>
+        </div>
       </Section>
     </>
   );
 }
+
+function Step({ n, title, right, children }: { n: number; title: string; right?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="space-y-2.5 px-4 pt-4">
+      <div className="flex min-h-7 items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2 text-[13px] font-semibold text-ink-100">
+          <span aria-hidden className="flex size-5 items-center justify-center rounded-full bg-white/10 text-[11px]">
+            {n}
+          </span>
+          {title}
+        </h3>
+        {right}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+const Note = ({ children }: { children: ReactNode }) => <p className="mt-1.5 text-[12px] leading-snug text-ink-400">{children}</p>;

@@ -119,7 +119,7 @@ export function PromptBox({
 // -------------------------------------------------------------- LoRA stack
 
 /** `inRefine`: drawn inside the Krea 2 refine card instead of as its own section. */
-export function LoraStack({ inRefine = false }: { inRefine?: boolean; note?: string }) {
+export function LoraStack({ inRefine = false }: { inRefine?: boolean }) {
   const profile = useStudio((s) => s.profile);
   const target = inRefine ? 'krea2' : profile;
   const loras = useStudio((s) => s.loras[target]);

@@ -206,6 +206,39 @@ describe('mass denoise', () => {
     expect(server.queued.map((q) => q.prompt.pos.inputs.text)).toEqual(['', '']);
   });
 
+  it('starts a new list with the first picture added after a run', async () => {
+    s.rt().addToDenoise([mine, { ...mine, image: image('broken.png') }]);
+    await s.denoiseAll(s.rt().denoiseList);
+    expect(s.rt()).toMatchObject({ denoiseSent: 1, denoiseList: { length: 2 } }); // still there, to run again at another strength
+    s.rt().addToDenoise([upload('fox.png')]);
+    s.rt().addToDenoise([upload('car.png')]);
+    expect(s.rt().denoiseList.map((p) => p.image.filename)).toEqual(['fox.png', 'car.png']);
+    expect(s.rt().denoiseSent).toBe(0);
+  });
+
+  it('keeps the list when the run is cancelled, or changed while it was being sent', async () => {
+    s.rt().addToDenoise([upload('fox.png')]);
+    const cancelled = s.denoiseAll(s.rt().denoiseList);
+    await vi.advanceTimersByTimeAsync(0);
+    await s.cancelAll();
+    await cancelled;
+    s.rt().addToDenoise([mine]);
+    expect(s.rt().denoiseList).toHaveLength(2);
+    const run = s.denoiseAll([mine]);
+    s.rt().addToDenoise([upload('car.png')]);
+    await run;
+    s.rt().addToDenoise([{ ...mine, image: image('broken.png') }]);
+    expect(s.rt().denoiseList).toHaveLength(4);
+  });
+
+  it("leaves Generate's own Krea 2 size and picture alone", async () => {
+    const { sampling, img2img } = s.studio.getState();
+    await s.denoiseAll([mine]);
+    const now = s.studio.getState();
+    expect([now.sampling.krea2.width, now.sampling.krea2.height]).toEqual([sampling.krea2.width, sampling.krea2.height]);
+    expect(now.img2img).toEqual(img2img);
+  });
+
   it('lists a picture once, however often it is added', () => {
     s.rt().addToDenoise([mine, upload('fox.png')]);
     s.rt().addToDenoise([upload('fox.png'), upload('car.png')]);
