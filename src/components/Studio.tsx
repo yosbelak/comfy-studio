@@ -141,7 +141,7 @@ function DesktopShell({
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden">
       <div className="absolute inset-0 flex">
-        {view === 'canvas' ? <Canvas inset={inset} actions={false} onDenoise={openDenoise} /> : <Gallery inset={inset} onOpen={() => setView('canvas')} />}
+        {view === 'canvas' ? <Canvas inset={inset} actions={false} onDenoise={openDenoise} /> : <Gallery inset={inset} onOpen={() => setView('canvas')} onDenoise={openDenoise} />}
       </div>
 
       <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex gap-2" style={{ top: TOP }}>
@@ -226,7 +226,7 @@ function MobileViews() {
         {view === 'denoise' && <DenoisePanel />}
         {view === 'interrogate' && <InterrogatePanel onUse={() => setView('create')} />}
         {view === 'expand' && <ExpandPanel onUse={() => setView('create')} />}
-        {view === 'gallery' && <Gallery onOpen={() => setView('create')} />}
+        {view === 'gallery' && <Gallery onOpen={() => setView('create')} onDenoise={() => setView('denoise')} />}
       </div>
       {view === 'create' && <Composer onTool={(t) => setView(t === 'preferences' ? 'settings' : t)} />}
       <nav aria-label="Sections" className="grid shrink-0 grid-cols-6 border-t border-ink-800 bg-ink-900 pb-[env(safe-area-inset-bottom)]">

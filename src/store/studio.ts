@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import type {
   GenerationRequest,
   GenerationResult,
+  DenoisePicture,
   Krea2Settings,
   LoraSlot,
   H3ReferenceSlot,
@@ -421,6 +422,10 @@ export interface RuntimeState {
   /** canvas follows the live render; false once the user picks an image, true again on Generate */
   followLive: boolean;
   toast: { kind: 'info' | 'error'; text: string; at: number } | null;
+  /** mass denoise: the pictures listed in the Denoise tool, and how many of a started run are handled so far */
+  denoiseList: DenoisePicture[];
+  denoiseProgress: { done: number; total: number } | null;
+  addToDenoise: (pictures: DenoisePicture[]) => void;
   set: (patch: Partial<RuntimeState>) => void;
   patchJob: (promptId: string, patch: Partial<JobState>) => void;
   notify: (kind: 'info' | 'error', text: string) => void;
@@ -438,6 +443,10 @@ export const useRuntime = create<RuntimeState>()((set) => ({
   compareId: null,
   followLive: true,
   toast: null,
+  denoiseList: [],
+  denoiseProgress: null,
+  addToDenoise: (pictures) =>
+    set((s) => ({ denoiseList: [...new Map([...s.denoiseList, ...pictures].map((p) => [`${p.image.type}/${p.image.subfolder}/${p.image.filename}`, p])).values()] })),
   set: (patch) => set(patch),
   patchJob: (promptId, patch) =>
     set((s) => {

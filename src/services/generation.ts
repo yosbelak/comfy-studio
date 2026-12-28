@@ -4,13 +4,14 @@
  */
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { ApiPrompt, GenerationRequest, ImageRef, ProfileId, WsMessage } from '@/types/comfy';
+import type { ApiPrompt, DenoisePicture, GenerationRequest, ImageRef, ProfileId, WsMessage } from '@/types/comfy';
 import { buildKandinskyUpscalePrompt, buildPrompt, buildUpscalePrompt, pickKandinskySR, pickSeedVR2, profileBadge, type ColorCorrection } from '@/lib/pipelines';
 import { browserStorage, useRuntime, useStudio, type JobState } from '@/store/studio';
 import { comboOptions, comfy, imageSize } from './comfyClient';
 import { exifInputs, useExif } from './exif';
 import { captionFor } from './interrogate';
 import { describeNode, stageTimings } from '@/lib/stages';
+import { dimsForAspect } from '@/lib/text';
 import { newId } from '@/lib/browser';
 
 export type TextJobKind = 'interrogate' | 'modify' | 'expand';
@@ -296,6 +297,21 @@ async function enqueue(graph: ApiPrompt, request: GenerationRequest | null, kind
   return res.prompt_id;
 }
 
+/** Queue one render of these settings, with the next seed. */
+async function queueRun(settings: GenerationRequest) {
+  const seed = nextSeed(settings.profile);
+  const request: GenerationRequest = { ...settings, sampling: { ...settings.sampling, seed } };
+  const { prompt, issues } = buildPrompt(request, seed);
+  if (issues.length) throw new Error(`Graph invalid: ${issues.map((x) => `${x.node}.${x.input ?? ''} ${x.message}`).join('; ')}`);
+  const info = useRuntime.getState().objectInfo;
+  if (info) {
+    const missing = [...new Set(Object.values(prompt).map((n) => n.class_type).filter((cls) => !(cls in info)))];
+    if (missing.length) throw new Error(`Missing ComfyUI node${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}. Install the required custom node pack or disable that stage in Settings.`);
+  }
+  if (request.sampling.seedMode === 'random') useStudio.getState().updateSampling({ seed }, settings.profile);
+  return enqueue(prompt, request, 'generate');
+}
+
 /** Queue `count` runs of each prompt (null = the prompt box) and return how many were queued. */
 async function queueRuns(prompts: (string | null)[], count: number, mode?: 'denoise'): Promise<number> {
   const rt = useRuntime.getState();
@@ -316,17 +332,7 @@ async function queueRuns(prompts: (string | null)[], count: number, mode?: 'deno
     }
     for (const positive of prompts) {
       for (let i = 0; i < count; i++) {
-        const seed = nextSeed(base.profile);
-        const request: GenerationRequest = { ...base, positive: positive ?? base.positive, sampling: { ...base.sampling, seed } };
-        const { prompt, issues } = buildPrompt(request, seed);
-        if (issues.length) throw new Error(`Graph invalid: ${issues.map((x) => `${x.node}.${x.input ?? ''} ${x.message}`).join('; ')}`);
-        const info = useRuntime.getState().objectInfo;
-        if (info) {
-          const missing = [...new Set(Object.values(prompt).map((n) => n.class_type).filter((cls) => !(cls in info)))];
-          if (missing.length) throw new Error(`Missing ComfyUI node${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}. Install the required custom node pack or disable that stage in Settings.`);
-        }
-        if (request.sampling.seedMode === 'random') useStudio.getState().updateSampling({ seed }, base.profile);
-        await enqueue(prompt, request, 'generate');
+        await queueRun({ ...base, positive: positive ?? base.positive });
         queued++;
       }
     }
@@ -349,6 +355,53 @@ export async function generateBatch(prompts: string[], runsPerPrompt = 1): Promi
   const queued = await queueRuns(clean, runs);
   if (queued === clean.length * runs)
     useRuntime.getState().notify('info', `Queued ${clean.length} prompt${clean.length === 1 ? '' : 's'}${runs > 1 ? ` × ${runs} (${queued} runs)` : ''}`);
+  return queued;
+}
+
+/** Krea 2 size to denoise `ref` at: the picture's own shape and size, capped at `maxMp`. */
+export async function denoiseSize(ref: ImageRef, maxMp: number) {
+  const { width, height } = await imageSize(ref);
+  return dimsForAspect(width, height, Math.min((width * height) / 2 ** 20, maxMp), 16);
+}
+
+/** Mass denoise: queue a pass over every picture with the Denoise tool's settings, each at its own size and with its own prompt. */
+export async function denoiseAll(pictures: DenoisePicture[]): Promise<number> {
+  const rt = useRuntime.getState();
+  const total = pictures.length;
+  // one copy of the settings for all of them: writing the prompts can take minutes
+  const { img2img, megapixels, buildRequest } = useStudio.getState();
+  const base = buildRequest('denoise');
+  const before = cancels;
+  rt.set({ followLive: true, denoiseProgress: { done: 0, total } });
+  // asked for all at once: ComfyUI then writes every prompt before the first render and swaps models once, not per picture
+  const prompts = pictures.map((p) => {
+    const prompt = img2img.autoCaption && !p.prompt ? captionFor(p.image) : Promise.resolve(p.prompt);
+    prompt.catch(() => {}); // reported when it's this picture's turn
+    return prompt;
+  });
+  let queued = 0;
+  const failed: string[] = [];
+  for (const [i, { image }] of pictures.entries()) {
+    try {
+      const caption = await prompts[i];
+      const size = await denoiseSize(image, megapixels);
+      if (cancels !== before) break;
+      const id = await queueRun({ ...base, sampling: { ...base.sampling, ...size }, img2img: { ...img2img, image, caption } });
+      if (cancels !== before) {
+        await cancelJob(id); // cancelled while it was being sent
+        break;
+      }
+      queued++;
+    } catch (e) {
+      if (cancels !== before) break;
+      failed.push(`${image.filename}: ${(e as Error).message}`);
+    }
+    rt.set({ denoiseProgress: { done: i + 1, total } });
+  }
+  rt.set({ denoiseProgress: null });
+  if (cancels !== before) rt.notify('info', 'Mass denoise stopped');
+  else if (failed.length) rt.notify('error', `Queued ${queued} of ${total} images. Skipped ${failed[0]}${failed.length > 1 ? ` (and ${failed.length - 1} more)` : ''}`);
+  else rt.notify('info', `Queued ${total} image${total === 1 ? '' : 's'} to denoise`);
   return queued;
 }
 
@@ -460,8 +513,12 @@ export async function cancelJob(promptId: string): Promise<void> {
   }
 }
 
+/** counts cancelAll calls, so a mass denoise that is still queueing knows to stop */
+let cancels = 0;
+
 /** Interrupt the running prompt and drop everything this studio queued. */
 export async function cancelAll() {
+  cancels++;
   const { jobs } = useRuntime.getState();
   const queued = Object.values(jobs).filter((j) => j.status === 'queued').map((j) => j.promptId);
   try {

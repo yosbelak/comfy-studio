@@ -1,8 +1,9 @@
-import { Check, Clock, Heart, ImageIcon, Trash2 } from 'lucide-react';
+import { Check, Clock, Heart, ImageIcon, Trash2, Wand2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { fmtDuration } from '@/lib/text';
 import { useRuntime, useStudio } from '@/store/studio';
+import { denoisePictures } from './DenoisePanel';
 import { badgeColor, useEscape } from './hooks';
 import { Thumb } from './Thumb';
 import type { Inset } from './Canvas';
@@ -10,16 +11,17 @@ import { Button, Segmented } from './ui/primitives';
 
 /**
  * Library of every image (laid out like the Comfy Video Studio library): All / Favorites, a card per
- * image with its render time, hover favorite + remove, and Select mode for removing in bulk.
+ * image with its render time, hover favorite + remove, and Select mode for denoising or removing in bulk.
  * Removing only takes an image off the library: its file stays in ComfyUI's output folder.
  */
-export function Gallery({ onOpen, inset }: { onOpen: () => void; inset?: Inset }) {
+export function Gallery({ onOpen, onDenoise, inset }: { onOpen: () => void; onDenoise: () => void; inset?: Inset }) {
   const history = useStudio((s) => s.history);
   const toggleFavorite = useStudio((s) => s.toggleFavorite);
   const removeResults = useStudio((s) => s.removeResults);
   const selectedId = useRuntime((s) => s.selectedId);
   const compareId = useRuntime((s) => s.compareId);
   const set = useRuntime((s) => s.set);
+  const addToDenoise = useRuntime((s) => s.addToDenoise);
   const [favOnly, setFavOnly] = useState(false);
   const [selecting, setSelecting] = useState(false);
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -37,6 +39,12 @@ export function Gallery({ onOpen, inset }: { onOpen: () => void; inset?: Inset }
     if (ids.includes(selectedId ?? '')) set({ selectedId: null });
     if (ids.includes(compareId ?? '')) set({ compareId: null });
     return true;
+  };
+
+  const denoise = () => {
+    addToDenoise(denoisePictures(history.filter((h) => sel.has(h.id))));
+    done();
+    onDenoise();
   };
 
   return (
@@ -69,6 +77,9 @@ export function Gallery({ onOpen, inset }: { onOpen: () => void; inset?: Inset }
               </Button>
               <Button size="sm" variant="ghost" onClick={() => setSel(new Set())}>
                 None
+              </Button>
+              <Button size="sm" disabled={!sel.size} onClick={denoise}>
+                <Wand2 className="size-3.5" /> Denoise {sel.size || ''}
               </Button>
               <Button size="sm" variant="danger" disabled={!sel.size} onClick={() => remove([...sel]) && done()}>
                 <Trash2 className="size-3.5" /> Remove {sel.size || ''}
@@ -106,7 +117,7 @@ export function Gallery({ onOpen, inset }: { onOpen: () => void; inset?: Inset }
                     title={(h.request.positive || h.request.img2img?.caption || '').slice(0, 200)}
                     className={cn(
                       'w-full overflow-hidden rounded-xl border bg-ink-900 text-left focus-visible:outline-2 focus-visible:outline-accent',
-                      on ? 'border-danger/70 ring-2 ring-danger/40' : h.id === current ? 'border-ink-400' : h.id === compareId ? 'border-ink-500' : 'border-ink-800 hover:border-ink-600',
+                      on ? 'border-accent ring-2 ring-accent/40' : h.id === current ? 'border-ink-400' : h.id === compareId ? 'border-ink-500' : 'border-ink-800 hover:border-ink-600',
                     )}
                   >
                     <div className="relative aspect-[4/5] bg-black">
@@ -120,7 +131,7 @@ export function Gallery({ onOpen, inset }: { onOpen: () => void; inset?: Inset }
                       </span>
                       {h.id === compareId && <span className="absolute bottom-2 left-2 rounded bg-white px-1 font-mono text-[10px] font-semibold text-ink-950">B</span>}
                       {selecting && (
-                        <span className={cn('absolute left-2 top-2 flex size-5 items-center justify-center rounded-md border', on ? 'border-danger bg-danger text-white' : 'border-white/60 bg-black/50')}>
+                        <span className={cn('absolute left-2 top-2 flex size-5 items-center justify-center rounded-md border', on ? 'border-accent bg-accent text-ink-950' : 'border-white/60 bg-black/50')}>
                           {on && <Check className="size-3.5" />}
                         </span>
                       )}

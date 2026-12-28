@@ -243,6 +243,13 @@ export interface Img2ImgSettings {
   caption: string;
 }
 
+/** One entry of the Denoise tool's list. */
+export interface DenoisePicture {
+  image: ImageRef;
+  /** the prompt a studio image was made with; '' = have one written from the picture */
+  prompt: string;
+}
+
 /** Krea 2 img2img pass over a first-stage render (Krea 2 engine's model files; the LoRA stack moves to it). */
 export interface RefineSettings {
   refine: boolean;

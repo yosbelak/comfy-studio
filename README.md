@@ -37,7 +37,7 @@ Pick an engine, choose a benchmarked preset, drop references or LoRAs, and press
 | **2** | **H3 Multi-Reference (Zero-LoRA)** | Drop multiple subject photos (`<Picture 1>`, `<Picture 2>`, …) directly into **References** to composite identities with zero LoRA training — plus **Reference Lock · H3 → Kandinsky 2x** for zero face drift. |
 | **3** | **Benchmarked One-Click Presets** | Built-in RTX 3090 presets for rapid drafts, everyday keepers, zero-LoRA reference lock, crisp 4 MP supersampling, and 16 MP print-grade masters — plus custom user presets. |
 | **4** | **AI Expand & Interrogate** | Expand a few words into a full cinematic Krea 2 or structured H3 Multi-Reference prompt, or interrogate any image with local **Qwen3.5 9B**. |
-| **5** | **Canvas, A/B Split & Denoise** | Zoom, pan, Alt-click A/B split compare, live per-step previews + timings, one-click **SeedVR2** upscale, **Denoise** img2img pass, and **Send to H3 Ref**. |
+| **5** | **Canvas, A/B Split & Denoise** | Zoom, pan, Alt-click A/B split compare, live per-step previews + timings, one-click **SeedVR2** upscale, **Denoise** img2img pass for one image or a whole list, and **Send to H3 Ref**. |
 | **6** | **LoRA Stack & DSLR EXIF** | Drag-to-reorder LoRA stack with per-slot bypass and strength, plus optional camera EXIF metadata (renders are then saved as JPG instead of PNG). |
 | **7** | **Library & Multi-Device** | Full render library with Favorites, Reuse, and bulk delete. Runs as a ComfyUI node (`/studio/`), standalone Windows Tauri desktop app, or installable phone/tablet web app. |
 

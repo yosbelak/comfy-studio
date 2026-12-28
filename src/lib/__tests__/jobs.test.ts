@@ -134,6 +134,85 @@ describe('automatic caption', () => {
   });
 });
 
+describe('mass denoise', () => {
+  const upload = (filename: string) => ({ image: { filename, subfolder: '', type: 'input' as const }, prompt: '' });
+  const mine = { image: image('mine.png'), prompt: 'a house' };
+  const SIZES: Record<string, [number, number]> = { 'fox.png': [1024, 1536], 'car.png': [1600, 1200], 'mine.png': [4096, 4096] };
+  beforeEach(() => {
+    vi.stubGlobal('Image', class {
+      src = '';
+      get size() { return SIZES[new URLSearchParams(this.src.split('?')[1]).get('filename')!]; }
+      get naturalWidth() { return this.size[0]; }
+      get naturalHeight() { return this.size[1]; }
+      decode = async () => { if (!this.size) throw new Error('The source image cannot be decoded.'); };
+    });
+    s.rt().set({ objectInfo: new Proxy({ StudioLMStudioChat: {} }, { has: () => true }) as never });
+    s.studio.setState({ img2img: { enabled: false, image: null, denoise: 0.3, autoCaption: true, caption: '' } });
+  });
+  afterEach(() => void vi.unstubAllGlobals());
+  const answer = (id: string, text: string) => {
+    send('executed', { prompt_id: id, node: 'out', output: { text: [text] } });
+    send('execution_success', { prompt_id: id, timestamp: 1 });
+  };
+  const render = ({ prompt: g }: (typeof server.queued)[number]) => [
+    g.i2i_load.inputs.image,
+    g.pos.inputs.text,
+    `${g.i2i_scale.inputs.width}x${g.i2i_scale.inputs.height}`,
+    Object.values(g).find((n) => n.class_type === 'KSampler')!.inputs.denoise,
+  ];
+
+  it('gives every picture its own size and prompt, and writes all prompts before the first render', async () => {
+    const run = s.denoiseAll([upload('fox.png'), mine, upload('car.png')]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(server.queued).toHaveLength(2); // the two captions
+    expect(s.rt().denoiseProgress).toEqual({ done: 0, total: 3 });
+    s.studio.getState().updateImg2Img({ denoise: 0.9 }); // for the next run, not this one
+    answer(ids()[0], 'a fox');
+    answer(ids()[1], 'a car');
+    expect(await run).toBe(3);
+    expect(server.queued.slice(2).map(render)).toEqual([
+      ['fox.png [input]', 'a fox', '1024x1536', 0.3],
+      ['mine.png [output]', 'a house', '2048x2048', 0.3], // capped at the 4 MP target
+      ['car.png [input]', 'a car', '1600x1200', 0.3],
+    ]);
+    expect(s.rt().denoiseProgress).toBeNull();
+  });
+
+  it('goes on after a picture that fails, and says which one', async () => {
+    expect(await s.denoiseAll([mine, { ...mine, image: image('broken.png') }, mine])).toBe(2);
+    expect(s.rt().toast).toMatchObject({ kind: 'error', text: expect.stringMatching(/2 of 3.*broken\.png/) });
+  });
+
+  it('cancel also stops the pictures that are not queued yet', async () => {
+    const run = s.denoiseAll([upload('fox.png'), mine]);
+    await vi.advanceTimersByTimeAsync(0);
+    await s.cancelAll();
+    expect(await run).toBe(0);
+    expect(server.queued).toHaveLength(1); // only the caption that was cancelled
+  });
+
+  it('cancel also drops the render that is just being sent', async () => {
+    const run = s.denoiseAll([mine, upload('fox.png')]);
+    while (!server.queued.some((q) => q.prompt.i2i_load)) await Promise.resolve(); // ComfyUI has it, the studio has no answer yet
+    const { id } = server.queued.find((q) => q.prompt.i2i_load)!;
+    await s.cancelAll();
+    await run;
+    expect(s.job(id).status).toBe('interrupted');
+  });
+
+  it('writes no prompts when that is switched off', async () => {
+    s.studio.getState().updateImg2Img({ autoCaption: false });
+    expect(await s.denoiseAll([upload('fox.png'), mine])).toBe(2);
+    expect(server.queued.map((q) => q.prompt.pos.inputs.text)).toEqual(['', '']);
+  });
+
+  it('lists a picture once, however often it is added', () => {
+    s.rt().addToDenoise([mine, upload('fox.png')]);
+    s.rt().addToDenoise([upload('fox.png'), upload('car.png')]);
+    expect(s.rt().denoiseList.map((p) => p.image.filename)).toEqual(['mine.png', 'fox.png', 'car.png']);
+  });
+});
+
 describe('Kandinsky upscale', () => {
   it('sizes its input from the real picture, not from the sampling size', async () => {
     vi.stubGlobal('Image', class { src = ''; naturalWidth = 4096; naturalHeight = 4096; decode = async () => {}; });
