@@ -52,6 +52,9 @@ export interface StudioState {
   /** Krea 2 image-to-image (top-level, so older saved states pick up the defaults without a migration) */
   img2img: Img2ImgSettings;
   megapixels: number;
+  /** Denoise: largest size Krea 2 works at, and whether Kandinsky doubles the result (top-level for the same reason) */
+  denoiseMp: number;
+  denoiseUpscale: boolean;
   filenamePrefix: string;
   userPresets: Preset[];
   history: GenerationResult[];
@@ -70,6 +73,7 @@ export interface StudioState {
   clearH3References: () => void;
   updateImg2Img: (patch: Partial<Img2ImgSettings>) => void;
   setMegapixels: (mp: number) => void;
+  updateDenoise: (patch: Partial<Pick<StudioState, 'denoiseMp' | 'denoiseUpscale'>>) => void;
   addLora: (name?: string, target?: ProfileId) => void;
   updateLora: (id: string, patch: Partial<LoraSlot>, target?: ProfileId) => void;
   removeLora: (id: string, target?: ProfileId) => void;
@@ -140,6 +144,8 @@ export const useStudio = create<StudioState>()(
       img2img: { enabled: false, image: null, denoise: 0.5, autoCaption: true, caption: '' },
       // 4 MP default (user's choice, 2026-11-25); H3 is tuned for it too
       megapixels: 4,
+      denoiseMp: 4,
+      denoiseUpscale: false,
       filenamePrefix: 'studio',
       userPresets: [],
       history: [],
@@ -188,6 +194,7 @@ export const useStudio = create<StudioState>()(
       clearH3References: () => set((s) => ({ h3: { ...s.h3, references: [] } })),
       updateImg2Img: (patch) => set((s) => ({ img2img: { ...s.img2img, ...patch } })),
       setMegapixels: (megapixels) => set({ megapixels }),
+      updateDenoise: (patch) => set(patch),
 
       // `target` = which engine's list (default: the current engine); the Krea 2 refine panel edits 'krea2'
       addLora: (name = '', target) =>

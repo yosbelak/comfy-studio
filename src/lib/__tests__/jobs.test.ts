@@ -239,6 +239,45 @@ describe('mass denoise', () => {
     expect(now.img2img).toEqual(img2img);
   });
 
+  it("has its own largest size, apart from Generate's", async () => {
+    s.studio.setState({ megapixels: 1, denoiseMp: 2 });
+    await s.denoiseAll([mine]);
+    expect(render(server.queued[0])[2]).toBe('1456x1456');
+  });
+
+  describe('finished with Kandinsky', () => {
+    const combo = (name: string, files: string[]) => ({ input: { required: { [name]: [files] } } });
+    const installed = { KandinskyImageSRUpscale: {}, KandinskyImageSRLoader: combo('model', ['sr']), VAELoader: combo('vae_name', ['ae.safetensors']) };
+    const nodes = (info: object) => s.rt().set({ objectInfo: new Proxy(info, { has: (o, k) => k in o || !String(k).startsWith('Kandinsky') }) as never });
+    beforeEach(() => s.studio.setState({ denoiseMp: 8, denoiseUpscale: true }));
+
+    it('doubles every picture after Krea 2, which works no larger than Kandinsky takes', async () => {
+      nodes(installed);
+      expect(await s.denoiseAll([mine, { ...mine, image: image('car.png') }])).toBe(2);
+      expect(server.queued.map((q) => render(q)[2])).toEqual(['2512x2512', '1600x1200']);
+      for (const { prompt: g } of server.queued) {
+        expect(g.sr_upscale.inputs).toMatchObject({ image: ['decode', 0], scale: '2x' });
+        expect(g.save.inputs.images).toEqual(['sr_upscale', 0]);
+      }
+    });
+
+    it('stays out of Generate', async () => {
+      nodes(installed);
+      s.studio.getState().updateImg2Img({ enabled: true, image: mine.image, caption: 'a house' });
+      await s.generate(1);
+      expect(server.queued[0].prompt.i2i_load).toBeDefined();
+      expect(server.queued[0].prompt.sr_upscale).toBeUndefined();
+    });
+
+    it('says what is missing before it writes any prompt', async () => {
+      nodes({ StudioLMStudioChat: {} });
+      expect(await s.denoiseAll([upload('fox.png')])).toBe(0);
+      expect(server.queued).toHaveLength(0);
+      expect(s.rt().denoiseProgress).toBeNull();
+      expect(s.rt().toast).toMatchObject({ kind: 'error', text: expect.stringMatching(/^Kandinsky SR needs/) });
+    });
+  });
+
   it('lists a picture once, however often it is added', () => {
     s.rt().addToDenoise([mine, upload('fox.png')]);
     s.rt().addToDenoise([upload('fox.png'), upload('car.png')]);

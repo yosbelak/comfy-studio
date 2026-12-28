@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildPrompt } from '@/lib/pipelines';
+import { buildPrompt, profileBadge } from '@/lib/pipelines';
 
 // the persisted store needs a working localStorage before it is imported (Node's own is not usable here)
 vi.hoisted(() => {
@@ -25,6 +25,8 @@ describe('Denoise tool request', () => {
     expect(issues).toEqual([]);
     expect(prompt.i2i_load.inputs.image).toBe('studio_img2img/fox.png [input]');
     expect(Object.values(prompt).find((n) => n.class_type === 'KSampler')?.inputs.denoise).toBe(0.4);
+    expect(profileBadge(r)).toBe('K2-I2I');
+    expect(profileBadge({ ...r, kandinsky: { model: 'sr', vae: 'ae' } })).toBe('K2-I2I-SR');
   });
 
   it('leaves the normal Generate request alone', () => {

@@ -93,10 +93,12 @@ export function buildInterrogatePrompt(ref: ImageRef, captioner: Captioner): Api
   const image = ref.type === 'input' ? (ref.subfolder ? `${ref.subfolder}/${ref.filename}` : ref.filename) : `${ref.subfolder ? `${ref.subfolder}/` : ''}${ref.filename} [${ref.type}]`;
   return {
     load: { class_type: 'LoadImage', inputs: { image } },
+    // the model reads every pixel it gets: about 60 s for a 12 MP photo, 6 s for 1 MP
+    small: { class_type: 'ImageScaleToTotalPixels', inputs: { image: ['load', 0], upscale_method: 'area', megapixels: 1, resolution_steps: 1 } },
     clip: { class_type: 'CLIPLoader', inputs: { ...captioner, device: 'default' } },
     gen: {
       class_type: 'TextGenerate',
-      inputs: { clip: ['clip', 0], prompt: INSTRUCTION, max_length: 400, sampling_mode: 'off', image: ['load', 0], thinking: false, use_default_template: true, mtp: 'auto' },
+      inputs: { clip: ['clip', 0], prompt: INSTRUCTION, max_length: 400, sampling_mode: 'off', image: ['small', 0], thinking: false, use_default_template: true, mtp: 'auto' },
     },
     out: { class_type: 'PreviewAny', inputs: { source: ['gen', 0] } },
   };

@@ -5,7 +5,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { ApiPrompt, DenoisePicture, GenerationRequest, ImageRef, ProfileId, WsMessage } from '@/types/comfy';
-import { buildKandinskyUpscalePrompt, buildPrompt, buildUpscalePrompt, pickKandinskySR, pickSeedVR2, profileBadge, type ColorCorrection } from '@/lib/pipelines';
+import { buildKandinskyUpscalePrompt, buildPrompt, buildUpscalePrompt, kandinskyInputCapMp, pickKandinskySR, pickSeedVR2, profileBadge, type ColorCorrection } from '@/lib/pipelines';
 import { browserStorage, useRuntime, useStudio, type JobState } from '@/store/studio';
 import { comboOptions, comfy, imageSize } from './comfyClient';
 import { exifInputs, useExif } from './exif';
@@ -363,13 +363,35 @@ export async function denoiseSize(ref: ImageRef, maxMp: number) {
   return dimsForAspect(width, height, Math.min((width * height) / 2 ** 20, maxMp), 16);
 }
 
+/** Kandinsky's 2x takes no more than this, so denoising larger than it would be wasted. */
+export const denoiseMaxMp = ({ denoiseMp, denoiseUpscale }: { denoiseMp: number; denoiseUpscale: boolean }) => (denoiseUpscale ? Math.min(denoiseMp, kandinskyInputCapMp('2x', false, 0)) : denoiseMp);
+
+/** The installed Kandinsky ImageSR files; throws with what to install when there are none. */
+function kandinskyModels() {
+  const info = useRuntime.getState().objectInfo;
+  const models =
+    info && 'KandinskyImageSRUpscale' in info
+      ? pickKandinskySR(comboOptions(info, 'KandinskyImageSRLoader', 'model'), comboOptions(info, 'VAELoader', 'vae_name'))
+      : null;
+  if (!models) throw new Error('Kandinsky SR needs ComfyUI-KandinskySR, kandinsky_image_sr_2.0 in diffusion_models/kandinsky-sr/, and ae.safetensors in vae/.');
+  return models;
+}
+
 /** The Denoise tool: queue a pass over every picture with the same settings, each at its own size and with its own prompt. */
 export async function denoiseAll(pictures: DenoisePicture[]): Promise<number> {
   const rt = useRuntime.getState();
   const total = pictures.length;
   // one copy of the settings for all of them: writing the prompts can take minutes
-  const { img2img, megapixels, buildRequest } = useStudio.getState();
-  const base = buildRequest('denoise');
+  const settings = useStudio.getState();
+  const { img2img } = settings;
+  const maxMp = denoiseMaxMp(settings);
+  const base = settings.buildRequest('denoise');
+  try {
+    if (settings.denoiseUpscale) base.kandinsky = kandinskyModels();
+  } catch (e) {
+    rt.notify('error', (e as Error).message);
+    return 0;
+  }
   const before = cancels;
   rt.set({ followLive: true, denoiseSent: 0, denoiseProgress: { done: 0, total } });
   // asked for all at once: ComfyUI then writes every prompt before the first render and swaps models once, not per picture
@@ -383,7 +405,7 @@ export async function denoiseAll(pictures: DenoisePicture[]): Promise<number> {
   for (const [i, { image }] of pictures.entries()) {
     try {
       const caption = await prompts[i];
-      const size = await denoiseSize(image, megapixels);
+      const size = await denoiseSize(image, maxMp);
       if (cancels !== before) break;
       const id = await queueRun({ ...base, sampling: { ...base.sampling, ...size }, img2img: { ...img2img, image, caption } });
       if (cancels !== before) {
@@ -444,11 +466,7 @@ export async function upscale(ref: ImageRef, request: GenerationRequest | null, 
     const engine = engineOverride ?? prefs.engine;
     const prefix = request?.filenamePrefix || 'studio';
     if (engine === 'kandinsky') {
-      const models =
-        info && 'KandinskyImageSRUpscale' in info
-          ? pickKandinskySR(comboOptions(info, 'KandinskyImageSRLoader', 'model'), comboOptions(info, 'VAELoader', 'vae_name'))
-          : null;
-      if (!models) throw new Error('Kandinsky SR needs ComfyUI-KandinskySR, kandinsky_image_sr_2.0 in diffusion_models/kandinsky-sr/, and ae.safetensors in vae/.');
+      const models = kandinskyModels();
       // the file can be larger than the sampling size (SR pass); without it, that size is the best guess
       const size = await imageSize(ref).catch(() => request?.sampling);
       const sourceMp = size && (size.width * size.height) / 1048576;

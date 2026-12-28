@@ -29,8 +29,8 @@ export function activeH3References(refs?: H3ReferenceSlot[]): H3ReferenceSlot[] 
   return (refs ?? []).filter((ref) => ref.enabled && !!ref.image?.filename);
 }
 
-export function profileBadge(req: Pick<GenerationRequest, 'profile' | 'krea2' | 'h3' | 'img2img'>): string {
-  if (req.profile === 'krea2') return req.img2img ? 'K2-I2I' : req.krea2.variant === 'turbo' ? 'K2-TURBO' : 'K2-RAW';
+export function profileBadge(req: Pick<GenerationRequest, 'profile' | 'krea2' | 'h3' | 'img2img' | 'kandinsky'>): string {
+  if (req.profile === 'krea2') return req.img2img ? `K2-I2I${req.kandinsky ? '-SR' : ''}` : req.krea2.variant === 'turbo' ? 'K2-TURBO' : 'K2-RAW';
   const hasRefs = activeH3References(req.h3.references).length > 0;
   const sr = req.h3.kandinskySr && req.h3.srModel && req.h3.srVae ? '-SR' : '';
   if (refineOf(req)) return hasRefs ? `H3-REF-K2${sr}` : `H3-K2${sr}`;
@@ -227,14 +227,16 @@ export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
     g = setInputs(g, 'k2_save', { filename_prefix: `${r.filenamePrefix || 'studio'}/${today()}/${profileBadge(r)}` });
   }
 
-  // 5b. Optional Kandinsky ImageSR 2.0 pass on H3 (after Krea 2 refine if enabled, or after H3 decode)
-  if (r.profile === 'h3' && r.h3.kandinskySr && r.h3.srModel && r.h3.srVae) {
+  // 5b. Optional Kandinsky ImageSR 2.0 pass: on H3 (after Krea 2 refine if enabled, or after H3 decode), or a plain 2x
+  // at the release's creativity after a Denoise run
+  const sr = r.profile === 'h3' ? (r.h3.kandinskySr ? r.h3 : null) : r.kandinsky ? { srModel: r.kandinsky.model, srVae: r.kandinsky.vae, srScale: '2x' as const, srCreativity: 4, downsizeEnabled: false, downsizeMp: undefined } : null;
+  if (sr?.srModel && sr.srVae) {
     const saveId = refine ? 'k2_save' : 'save';
     let srcImg = (g[saveId]?.inputs.images ?? [refine ? 'k2_decode' : 'decode', 0]) as [string, number];
-    const scale = r.h3.srScale ?? '2x';
-    const creativity = r.h3.srCreativity ?? 6;
-    const downsizeOn = r.h3.downsizeEnabled ?? true;
-    const downsizeMp = r.h3.downsizeMp ?? 4;
+    const scale = sr.srScale ?? '2x';
+    const creativity = sr.srCreativity ?? 6;
+    const downsizeOn = sr.downsizeEnabled ?? true;
+    const downsizeMp = sr.downsizeMp ?? 4;
     const grow = refine?.refineScale ?? 1;
     const inMp = (snap(s.width * grow) * snap(s.height * grow)) / 1048576;
     const capMp = kandinskyInputCapMp(scale, downsizeOn, downsizeMp);
@@ -246,8 +248,8 @@ export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
       };
       srcImg = ['sr_pre', 0];
     }
-    g.sr_model = { class_type: 'KandinskyImageSRLoader', inputs: { model: r.h3.srModel }, _meta: { title: 'Kandinsky ImageSR 2.0' } };
-    g.sr_vae = { class_type: 'VAELoader', inputs: { vae_name: r.h3.srVae }, _meta: { title: 'FLUX.1 VAE' } };
+    g.sr_model = { class_type: 'KandinskyImageSRLoader', inputs: { model: sr.srModel }, _meta: { title: 'Kandinsky ImageSR 2.0' } };
+    g.sr_vae = { class_type: 'VAELoader', inputs: { vae_name: sr.srVae }, _meta: { title: 'FLUX.1 VAE' } };
     g.sr_upscale = {
       class_type: 'KandinskyImageSRUpscale',
       inputs: { model: ['sr_model', 0], vae: ['sr_vae', 0], image: srcImg, scale, creativity, tile_batch_size: 1, kernels: 'fast' },

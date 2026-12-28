@@ -312,6 +312,8 @@ export interface GenerationRequest {
   img2img?: Img2ImgSettings;
   /** H3 with Krea 2 refine: the Krea 2 engine's LoRA stack, used on the refine stage */
   refineLoras?: LoraSlot[];
+  /** Denoise only: double the size after Krea 2 with these Kandinsky ImageSR files (H3 has its own settings) */
+  kandinsky?: { model: string; vae: string };
   filenamePrefix: string;
 }
 

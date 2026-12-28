@@ -39,7 +39,9 @@ function GenInfo({ result }: { result: GenerationResult }) {
   const srSummary =
     r.profile === 'h3' && r.h3?.kandinskySr
       ? `Kandinsky ${r.h3.srScale ?? '2x'} · c=${r.h3.srCreativity ?? 6}${(r.h3.downsizeEnabled ?? true) ? ` → ${r.h3.downsizeMp ?? 4} MP` : ''}`
-      : null;
+      : r.kandinsky
+        ? 'Kandinsky 2x'
+        : null;
   const rows: [string, ReactNode][] = upscale
     ? [
         [

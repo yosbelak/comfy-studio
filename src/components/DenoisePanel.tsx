@@ -1,8 +1,9 @@
 import { ImagePlus, Images, Wand2, X } from 'lucide-react';
 import { useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
+import { dimsForAspect } from '@/lib/text';
 import { comfy } from '@/services/comfyClient';
-import { cancelAll, denoiseAll, denoiseSize } from '@/services/generation';
+import { cancelAll, denoiseAll, denoiseMaxMp, denoiseSize } from '@/services/generation';
 import { useRuntime, useStudio } from '@/store/studio';
 import type { DenoisePicture, GenerationResult } from '@/types/comfy';
 import { LoraStack } from './RightDeck';
@@ -32,11 +33,15 @@ async function generateFrom({ image, prompt }: DenoisePicture) {
   }
 }
 
-/** Two steps and a button: add pictures, choose how much may change, denoise. Everything else is under More options. */
+/** Three steps and a button: add pictures, choose how much may change and how large, denoise. Everything else is under More options. */
 export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
   const i = useStudio((s) => s.img2img);
   const update = useStudio((s) => s.updateImg2Img);
-  const megapixels = useStudio((s) => s.megapixels);
+  const maxMp = useStudio((s) => s.denoiseMp);
+  const side = dimsForAspect(1, 1, maxMp).width;
+  const upscale = useStudio((s) => s.denoiseUpscale);
+  const updateDenoise = useStudio((s) => s.updateDenoise);
+  const noKandinsky = useRuntime((s) => !!s.objectInfo && !s.objectInfo.KandinskyImageSRUpscale);
   const loras = useStudio((s) => s.loras.krea2.filter((l) => l.enabled && l.name).length);
   const history = useStudio((s) => s.history);
   const selectedId = useRuntime((s) => s.selectedId);
@@ -159,6 +164,23 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
         </div>
       </Step>
 
+      <Step n={3} title="How large?">
+        <div>
+          <SliderField label="Largest size (MP)" hint={maxMp > 16 ? 'high VRAM' : undefined} value={maxMp} onChange={(denoiseMp) => updateDenoise({ denoiseMp })} min={1} max={24} step={0.5} accent="var(--color-k2)" />
+          <Note>About {side}×{side}. Smaller images keep their size.</Note>
+        </div>
+        <div>
+          <Toggle checked={upscale} onChange={(denoiseUpscale) => updateDenoise({ denoiseUpscale })} disabled={noKandinsky && !upscale} label="Enlarge 2x with Kandinsky" />
+          <Note>
+            {noKandinsky
+              ? 'Needs ComfyUI-KandinskySR, which is not installed.'
+              : upscale
+                ? `Doubles width and height after denoising, up to ${denoiseMaxMp({ denoiseMp: maxMp, denoiseUpscale: true }) * 4} MP. Takes longer.`
+                : 'Doubles width and height after denoising. Takes longer.'}
+          </Note>
+        </div>
+      </Step>
+
       {/* stays in view when the steps don't fit */}
       <div className="sticky bottom-0 z-10 mt-2 space-y-1.5 border-y border-white/[0.06] bg-[rgb(16_16_19)] px-4 pb-2 pt-3">
         <Button variant="primary" size="lg" className="w-full rounded-xl" disabled={!list.length || offline || adding || !!progress} onClick={() => void denoiseAll(list)}>
@@ -198,7 +220,7 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
               {i.enabled && i.image && <Thumb image={i.image} size={256} alt="The image Generate starts from" className="mt-2 h-20 rounded-lg" />}
             </div>
           )}
-          <Note>Every image keeps its own shape and size, up to {megapixels} MP. The Krea 2 model and steps come from Settings.</Note>
+          <Note>The Krea 2 model and steps come from Settings.</Note>
         </div>
       </Section>
     </>

@@ -148,7 +148,9 @@ describe('interrogate graph', () => {
     expect(String(mod.gen.inputs.prompt)).toContain('she wears black shoes');
     const out = buildInterrogatePrompt({ filename: 'a.png', subfolder: 'studio/2026', type: 'output' }, cap);
     expect(out.load.inputs.image).toBe('studio/2026/a.png [output]');
-    expect(out.gen.inputs.image).toEqual(['load', 0]);
+    // a small copy: a 12 MP photo takes the model ten times as long to read
+    expect(out.gen.inputs.image).toEqual(['small', 0]);
+    expect(out.small.inputs).toMatchObject({ image: ['load', 0], megapixels: 1 });
     expect(out.out.inputs.source).toEqual(['gen', 0]);
     const inp = buildInterrogatePrompt({ filename: 'b.png', subfolder: 'studio_interrogate', type: 'input' }, cap);
     expect(inp.load.inputs.image).toBe('studio_interrogate/b.png');
