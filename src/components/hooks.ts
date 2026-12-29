@@ -40,6 +40,24 @@ export const badgeColor = (badge: string) =>
 export const isKrea2File = (n: string) => /krea|(^|[\\/])kr2/i.test(n);
 export const isH3File = (n: string) => /h3/i.test(n);
 
+/** Files in a paste. Text on its way into a text field stays text: Excel, for one, copies a picture along with it. */
+export const pastedFiles = ({ clipboardData: d, target }: ClipboardEvent): File[] =>
+  !d || (d.types.includes('text/plain') && (target as Element).closest('textarea, input:not([type=radio])')) ? [] : [...d.files];
+
+/** Hands pasted files to `take` while the panel is open. */
+export function usePasteFiles(take: (files: File[]) => void) {
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const files = pastedFiles(e);
+      if (!files.length) return;
+      e.preventDefault();
+      take(files);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
+}
+
 /** While `active`, Esc runs `close` instead of cancelling the renders. An open menu, dialog or name field gets the key first. */
 export function useEscape(active: boolean, close: () => void) {
   useEffect(() => {

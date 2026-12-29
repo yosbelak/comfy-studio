@@ -20,7 +20,7 @@ import {
   useInterrogate,
 } from '@/services/interrogate';
 import { useRuntime, useStudio } from '@/store/studio';
-import { useCombo } from './hooks';
+import { useCombo, usePasteFiles } from './hooks';
 import { Button, FieldLabel, Section } from './ui/primitives';
 import { copyText } from '@/lib/browser';
 
@@ -182,17 +182,7 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
   const key = (r: { subfolder: string; filename: string } | null | undefined) => (r ? `${r.subfolder}/${r.filename}` : '');
   const canvasIsNew = !!selectedImg && key(selectedImg) !== key(ref);
 
-  useEffect(() => {
-    const onPaste = (e: ClipboardEvent) => {
-      const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith('image/'));
-      if (f) {
-        e.preventDefault();
-        void interrogateFile(f);
-      }
-    };
-    window.addEventListener('paste', onPaste);
-    return () => window.removeEventListener('paste', onPaste);
-  }, []);
+  usePasteFiles((files) => pick(files.find((f) => f.type.startsWith('image/'))));
 
   useEffect(() => {
     if (!working) return;

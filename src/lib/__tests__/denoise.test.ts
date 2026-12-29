@@ -9,6 +9,7 @@ vi.hoisted(() => {
     value: { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => m.set(k, String(v)), removeItem: (k: string) => m.delete(k) },
   });
 });
+import { pastedFiles } from '@/components/hooks';
 import { useStudio } from '@/store/studio';
 
 describe('Denoise tool request', () => {
@@ -34,5 +35,21 @@ describe('Denoise tool request', () => {
     expect(r.profile).toBe('h3');
     expect(r.positive).toBe('a prompt for H3');
     expect(r.img2img).toBeUndefined();
+  });
+});
+
+describe('pasting into a panel', () => {
+  const files = [new File(['a'], 'image.png', { type: 'image/png' }), new File(['b'], 'cat.jpg', { type: 'image/jpeg' })];
+  const paste = (types: string[], inTextField: boolean) =>
+    pastedFiles({ clipboardData: { files, types }, target: { closest: () => (inTextField ? {} : null) } } as unknown as ClipboardEvent);
+
+  it('takes every copied picture, also while the prompt box has the focus', () => {
+    expect(paste(['Files'], false)).toEqual(files);
+    expect(paste(['Files'], true)).toEqual(files);
+  });
+
+  it('leaves copied text to a text field, even when a picture of it comes along', () => {
+    expect(paste(['text/plain', 'Files'], true)).toEqual([]);
+    expect(paste(['text/plain', 'Files'], false)).toEqual(files);
   });
 });

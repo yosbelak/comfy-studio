@@ -6,6 +6,7 @@ import { comfy } from '@/services/comfyClient';
 import { cancelAll, denoiseAll, denoiseMaxMp, denoiseSize } from '@/services/generation';
 import { useRuntime, useStudio } from '@/store/studio';
 import type { DenoisePicture, GenerationResult } from '@/types/comfy';
+import { usePasteFiles } from './hooks';
 import { LoraStack } from './RightDeck';
 import { Thumb } from './Thumb';
 import { Button, Section, SliderField, Toggle } from './ui/primitives';
@@ -53,15 +54,15 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
   const notify = useRuntime((s) => s.notify);
   const set = useRuntime((s) => s.set);
   const file = useRef<HTMLInputElement>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(0); // uploads under way
   const [over, setOver] = useState(false);
   const shown = history.find((h) => h.id === selectedId) ?? history[0];
   const strength = STRENGTHS.reduce((a, b) => (Math.abs(b.value - i.denoise) < Math.abs(a.value - i.denoise) ? b : a));
 
-  const upload = async (files: FileList | null) => {
+  const upload = async (files: FileList | File[] | null) => {
     const images = [...(files ?? [])].filter((f) => f.type.startsWith('image/'));
     if (files?.length && !images.length) notify('error', 'Only image files can be denoised.');
-    setAdding(true);
+    setAdding((n) => n + 1);
     for (const f of images) {
       try {
         const up = await comfy.uploadImage(f, { subfolder: 'studio_img2img' });
@@ -70,8 +71,9 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
         notify('error', `${f.name}: ${(e as Error).message}`);
       }
     }
-    setAdding(false);
+    setAdding((n) => n - 1);
   };
+  usePasteFiles((files) => void upload(files));
   const drop = {
     onDragOver: (e: DragEvent) => (e.preventDefault(), setOver(true)),
     onDragLeave: () => setOver(false),
@@ -122,6 +124,7 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
                 </div>
               ))}
               <button
+                title="Choose, drop, or paste with Ctrl+V"
                 onClick={() => file.current?.click()}
                 className="flex aspect-square flex-col items-center justify-center gap-1 rounded-lg bg-white/[0.04] text-[12px] text-ink-300 hover:bg-white/[0.08] hover:text-ink-100 focus-visible:outline-2 focus-visible:outline-accent"
               >
@@ -135,7 +138,7 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
             >
               <ImagePlus className="mb-1 size-5 text-ink-300" />
               Choose images
-              <span className="text-[12px] font-normal text-ink-400 pointer-coarse:hidden">or drop them here, one or many</span>
+              <span className="text-[12px] font-normal text-ink-400 pointer-coarse:hidden">drop them here, or paste with Ctrl+V</span>
             </button>
           )}
         </div>
@@ -183,7 +186,7 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
 
       {/* stays in view when the steps don't fit */}
       <div className="sticky bottom-0 z-10 mt-2 space-y-1.5 border-y border-white/[0.06] bg-[rgb(16_16_19)] px-4 pb-2 pt-3">
-        <Button variant="primary" size="lg" className="w-full rounded-xl" disabled={!list.length || offline || adding || !!progress} onClick={() => void denoiseAll(list)}>
+        <Button variant="primary" size="lg" className="w-full rounded-xl" disabled={!list.length || offline || adding > 0 || !!progress} onClick={() => void denoiseAll(list)}>
           <Wand2 className="size-4" />
           {list.length > 1 ? `Denoise ${count(list.length)}` : 'Denoise'}
           {sent > 0 && ' again'}
