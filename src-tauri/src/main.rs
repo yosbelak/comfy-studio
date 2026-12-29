@@ -600,6 +600,7 @@ fn main() {
                 .inner_size(1600.0, 1000.0)
                 .min_inner_size(900.0, 600.0)
                 .maximized(true)
+                .disable_drag_drop_handler() // on Windows Tauri's own handler keeps dropped files from the page
                 .build()?;
             Ok(())
         })

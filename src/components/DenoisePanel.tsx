@@ -1,4 +1,4 @@
-import { ImagePlus, Images, Wand2, X } from 'lucide-react';
+import { FolderOpen, ImagePlus, Images, Wand2, X } from 'lucide-react';
 import { useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 import { dimsForAspect } from '@/lib/text';
@@ -6,7 +6,7 @@ import { comfy } from '@/services/comfyClient';
 import { cancelAll, denoiseAll, denoiseMaxMp, denoiseSize } from '@/services/generation';
 import { useRuntime, useStudio } from '@/store/studio';
 import type { DenoisePicture, GenerationResult } from '@/types/comfy';
-import { usePasteFiles } from './hooks';
+import { droppedFiles, usePasteFiles } from './hooks';
 import { LoraStack } from './RightDeck';
 import { Thumb } from './Thumb';
 import { Button, Section, SliderField, Toggle } from './ui/primitives';
@@ -34,6 +34,9 @@ async function generateFrom({ image, prompt }: DenoisePicture) {
   }
 }
 
+/** Clear also stops the uploads under way, which with a folder can be many. */
+let clears = 0;
+
 /** Three steps and a button: add pictures, choose how much may change and how large, denoise. Everything else is under More options. */
 export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
   const i = useStudio((s) => s.img2img);
@@ -48,42 +51,52 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
   const selectedId = useRuntime((s) => s.selectedId);
   const offline = useRuntime((s) => s.connection !== 'open');
   const list = useRuntime((s) => s.denoiseList);
+  const adding = useRuntime((s) => s.denoiseAdding);
   const progress = useRuntime((s) => s.denoiseProgress);
   const sent = useRuntime((s) => s.denoiseSent);
   const add = useRuntime((s) => s.addToDenoise);
   const notify = useRuntime((s) => s.notify);
   const set = useRuntime((s) => s.set);
   const file = useRef<HTMLInputElement>(null);
-  const [adding, setAdding] = useState(0); // uploads under way
   const [over, setOver] = useState(false);
   const shown = history.find((h) => h.id === selectedId) ?? history[0];
   const strength = STRENGTHS.reduce((a, b) => (Math.abs(b.value - i.denoise) < Math.abs(a.value - i.denoise) ? b : a));
 
   const upload = async (files: FileList | File[] | null) => {
     const images = [...(files ?? [])].filter((f) => f.type.startsWith('image/'));
-    if (files?.length && !images.length) notify('error', 'Only image files can be denoised.');
-    setAdding((n) => n + 1);
+    if (!images.length) return notify('error', 'No images found. Only image files can be denoised.');
+    const before = clears;
+    const failed: string[] = [];
+    const left = (n: number) => useRuntime.setState((s) => ({ denoiseAdding: s.denoiseAdding + n }));
+    left(images.length);
     for (const f of images) {
-      try {
-        const up = await comfy.uploadImage(f, { subfolder: 'studio_img2img' });
-        add([{ image: { filename: up.name, subfolder: up.subfolder, type: 'input' }, prompt: '' }]);
-      } catch (e) {
-        notify('error', `${f.name}: ${(e as Error).message}`);
+      if (clears === before) {
+        try {
+          const up = await comfy.uploadImage(f, { subfolder: 'studio_img2img' });
+          if (clears === before) add([{ image: { filename: up.name, subfolder: up.subfolder, type: 'input' }, prompt: '' }]);
+        } catch (e) {
+          failed.push(`${f.name}: ${(e as Error).message}`);
+        }
       }
+      left(-1);
     }
-    setAdding((n) => n - 1);
+    if (failed.length) notify('error', `Could not add ${failed[0]}${failed.length > 1 ? ` (and ${failed.length - 1} more)` : ''}`);
+  };
+  const choose = (folder: boolean) => {
+    file.current!.webkitdirectory = folder;
+    file.current!.click();
   };
   usePasteFiles((files) => void upload(files));
   const drop = {
     onDragOver: (e: DragEvent) => (e.preventDefault(), setOver(true)),
     onDragLeave: () => setOver(false),
-    onDrop: (e: DragEvent) => (e.preventDefault(), setOver(false), void upload(e.dataTransfer.files)),
+    onDrop: (e: DragEvent) => (e.preventDefault(), setOver(false), void droppedFiles(e.dataTransfer).then(upload, (err: Error) => notify('error', err.message))),
   };
 
   const status = progress
     ? `Preparing image ${Math.min(progress.done + 1, progress.total)} of ${progress.total}. Keep this page open.`
     : adding
-      ? 'Adding images…'
+      ? `Adding images, ${adding} left…`
       : offline
         ? 'ComfyUI is not connected.'
         : !list.length
@@ -101,7 +114,7 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
         title="Add images"
         right={
           list.length > 0 && (
-            <Button size="sm" variant="ghost" onClick={() => set({ denoiseList: [], denoiseSent: 0 })}>
+            <Button size="sm" variant="ghost" onClick={() => (clears++, set({ denoiseList: [], denoiseSent: 0 }))}>
               Clear
             </Button>
           )
@@ -125,7 +138,7 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
               ))}
               <button
                 title="Choose, drop, or paste with Ctrl+V"
-                onClick={() => file.current?.click()}
+                onClick={() => choose(false)}
                 className="flex aspect-square flex-col items-center justify-center gap-1 rounded-lg bg-white/[0.04] text-[12px] text-ink-300 hover:bg-white/[0.08] hover:text-ink-100 focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <ImagePlus className="size-4" /> Add more
@@ -133,7 +146,7 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
             </div>
           ) : (
             <button
-              onClick={() => file.current?.click()}
+              onClick={() => choose(false)}
               className="flex h-32 w-full flex-col items-center justify-center gap-1 rounded-xl text-[13px] font-medium text-ink-100 hover:bg-white/[0.03] focus-visible:outline-2 focus-visible:outline-accent"
             >
               <ImagePlus className="mb-1 size-5 text-ink-300" />
@@ -143,6 +156,9 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
           )}
         </div>
         <input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => (void upload(e.target.files), (e.target.value = ''))} />
+        <Button className="w-full" title="Adds every image in the folder and its subfolders" onClick={() => choose(true)}>
+          <FolderOpen className="size-3.5" /> Choose a folder
+        </Button>
         {history.length > 0 && (
           <div className="grid grid-cols-2 gap-2">
             <Button onClick={() => shown && add(denoisePictures([{ ...shown, images: shown.images.slice(0, 1) }]))}>Canvas image</Button>

@@ -429,6 +429,8 @@ export interface RuntimeState {
   /** canvas follows the live render; false once the user picks an image, true again on Generate */
   followLive: boolean;
   toast: { kind: 'info' | 'error'; text: string; at: number } | null;
+  /** uploads to the Denoise tool still to come */
+  denoiseAdding: number;
   /** the pictures in the Denoise tool, how many of a started run are handled so far, and how many the finished run sent */
   denoiseList: DenoisePicture[];
   denoiseProgress: { done: number; total: number } | null;
@@ -454,6 +456,7 @@ export const useRuntime = create<RuntimeState>()((set) => ({
   compareId: null,
   followLive: true,
   toast: null,
+  denoiseAdding: 0,
   denoiseList: [],
   denoiseProgress: null,
   denoiseSent: 0,

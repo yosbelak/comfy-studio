@@ -58,6 +58,27 @@ export function usePasteFiles(take: (files: File[]) => void) {
   }, []);
 }
 
+/** Files in a drop, with everything inside dropped folders and their subfolders. */
+export async function droppedFiles(data: DataTransfer): Promise<File[]> {
+  // all taken before the first await: the browser empties the drop once the event is over
+  const items = [...data.items].map((i) => i.webkitGetAsEntry() ?? i.getAsFile());
+  return (await Promise.all(items.map(filesIn))).flat();
+}
+
+async function filesIn(item: FileSystemEntry | File | null): Promise<File[]> {
+  if (!item) return [];
+  if (item instanceof File) return [item];
+  if (item.isFile) return [await new Promise<File>((ok, fail) => (item as FileSystemFileEntry).file(ok, fail))];
+  const reader = (item as FileSystemDirectoryEntry).createReader();
+  const files: File[] = [];
+  // a reader gives at most 100 entries at a time, and an empty list at the end
+  for (;;) {
+    const some = await new Promise<FileSystemEntry[]>((ok, fail) => reader.readEntries(ok, fail));
+    if (!some.length) return files;
+    files.push(...(await Promise.all(some.map(filesIn))).flat());
+  }
+}
+
 /** While `active`, Esc runs `close` instead of cancelling the renders. An open menu, dialog or name field gets the key first. */
 export function useEscape(active: boolean, close: () => void) {
   useEffect(() => {

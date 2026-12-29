@@ -9,7 +9,7 @@ vi.hoisted(() => {
     value: { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => m.set(k, String(v)), removeItem: (k: string) => m.delete(k) },
   });
 });
-import { pastedFiles } from '@/components/hooks';
+import { droppedFiles, pastedFiles } from '@/components/hooks';
 import { useStudio } from '@/store/studio';
 
 describe('Denoise tool request', () => {
@@ -51,5 +51,33 @@ describe('pasting into a panel', () => {
   it('leaves copied text to a text field, even when a picture of it comes along', () => {
     expect(paste(['text/plain', 'Files'], true)).toEqual([]);
     expect(paste(['text/plain', 'Files'], false)).toEqual(files);
+  });
+});
+
+describe('dropping onto a panel', () => {
+  const file = (name: string) => new File(['a'], name, { type: 'image/png' });
+  const entry = (name: string) => ({ isFile: true, file: (ok: (f: File) => void) => ok(file(name)) });
+  // like the browser: 100 entries at most per call, then an empty list
+  const folder = (...inside: object[]) => ({ isFile: false, createReader: () => ({ readEntries: (ok: (e: object[]) => void) => ok(inside.splice(0, 100)) }) });
+  const names = async (...items: object[]) => (await droppedFiles({ items } as unknown as DataTransfer)).map((f) => f.name);
+  const item = (e: object | null, f: File | null = null) => ({ webkitGetAsEntry: () => e, getAsFile: () => f });
+
+  it('takes files, and everything in folders and their subfolders', async () => {
+    expect(await names(item(entry('a.png')), item(folder(entry('b.png'), folder(entry('c.png')), folder())), item(entry('d.png')))).toEqual(['a.png', 'b.png', 'c.png', 'd.png']);
+  });
+
+  it('reads large folders to the end', async () => {
+    expect(await names(item(folder(...Array.from({ length: 250 }, (_, n) => entry(`${n}.png`)))))).toHaveLength(250);
+  });
+
+  it('takes a picture dragged from another page, which has no entry, and leaves text', async () => {
+    expect(await names(item(null, file('web.png')), item(null))).toEqual(['web.png']);
+  });
+
+  it('collects every item before the browser empties the drop', async () => {
+    const items = [item(entry('a.png')), item(entry('b.png'))];
+    const got = droppedFiles({ items } as unknown as DataTransfer);
+    items.length = 0;
+    expect(await got).toHaveLength(2);
   });
 });
