@@ -2,6 +2,7 @@ import * as RTooltip from '@radix-ui/react-tooltip';
 import { ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
+import { activeH3RefMods } from '@/lib/pipelines';
 import { fmtDuration } from '@/lib/text';
 import { Thumb } from './Thumb';
 import { selectHistoryResult, useRuntime, useStudio } from '@/store/studio';
@@ -42,6 +43,7 @@ function GenInfo({ result }: { result: GenerationResult }) {
       : r.kandinsky
         ? 'Kandinsky 2x'
         : null;
+  const refMods = r.profile === 'h3' ? activeH3RefMods(r.h3?.refMods) : [];
   const rows: [string, ReactNode][] = upscale
     ? [
         [
@@ -57,6 +59,18 @@ function GenInfo({ result }: { result: GenerationResult }) {
         ['Seed', s.seed],
         ['Sampling', `${s.steps} steps · cfg ${s.cfg} · ${s.sampler}/${s.scheduler}`],
         ...(srSummary ? [['SR', srSummary] as [string, ReactNode]] : []),
+        ...(refMods.length
+          ? [
+              [
+                'RefMods',
+                refMods.map((m) => (
+                  <div key={m.id} className="truncate">
+                    {m.name.split('/').pop()} <span className="text-ink-500">×{m.strength.toFixed(2)}{m.copies > 1 ? ` (${m.copies}c)` : ''}</span>
+                  </div>
+                )),
+              ] as [string, ReactNode],
+            ]
+          : []),
         ...(loras.length ? [['LoRAs', loras.map((l, idx) => <div key={`${l.name}-${idx}`} className="truncate">{fileLabel(l.name)} <span className="text-ink-500">×{l.w}</span></div>)] as [string, ReactNode]] : []),
       ];
   return (

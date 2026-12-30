@@ -1,10 +1,10 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Popover from '@radix-ui/react-popover';
-import { ArrowDownToLine, ClipboardPaste, Ellipsis, FileText, ImagePlus, Maximize2, Minimize2, Minus, Play, RotateCcw, Sparkles, Square, Trash2, Upload, X } from 'lucide-react';
+import { ArrowDownToLine, ClipboardPaste, Ellipsis, FileText, ImagePlus, Layers, Maximize2, Minimize2, Minus, Play, RotateCcw, Sparkles, Square, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { cn } from '@/lib/cn';
-import { activeH3References } from '@/lib/pipelines';
+import { activeH3References, activeH3RefMods } from '@/lib/pipelines';
 import { detectSplitMode, looksNumbered, parsePromptText, type PromptSplitMode } from '@/lib/promptFile';
 import { useExpand } from '@/services/expand';
 import { cancelAll, generate, generateBatch } from '@/services/generation';
@@ -14,7 +14,7 @@ import { H3ComposerRefsBar, uploadH3References } from './H3References';
 import { PromptBox } from './RightDeck';
 import { Button, FieldLabel, IconButton, NumberInput, Segmented, Tip, Toggle } from './ui/primitives';
 
-export type Tool = 'settings' | 'denoise' | 'interrogate' | 'expand' | 'preferences';
+export type Tool = 'settings' | 'refmods' | 'denoise' | 'interrogate' | 'expand' | 'preferences';
 
 /** In-memory store so an imported `.txt` batch survives switching tabs (e.g. Create <-> Settings on mobile). */
 interface PromptBatchState {
@@ -62,13 +62,23 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
   const h3 = useStudio((s) => s.h3);
   const { width, height, batch } = useStudio((s) => s.sampling[s.profile]);
   const activeRefCount = profile === 'h3' ? activeH3References(h3.references).length : 0;
+  const activeModList = profile === 'h3' ? activeH3RefMods(h3.refMods) : [];
+  const activeModCount = activeModList.length;
   const engineShort = PROFILE_META[profile].short;
+  const h3Head =
+    activeModCount > 0 && activeRefCount > 0
+      ? `H3 · ${activeRefCount}r+${activeModCount}m`
+      : activeModCount === 1
+        ? `H3 · ${activeModList[0].label?.trim() || activeModList[0].name.split('/').pop()}`
+        : activeModCount > 1
+          ? `H3 · ${activeModCount} mods`
+          : activeRefCount > 0
+            ? `H3 · ${activeRefCount} ref${activeRefCount === 1 ? '' : 's'}`
+            : 'H3 IMAGE';
   const pipelineSummary =
     profile === 'krea2'
       ? `KREA 2 · ${variant === 'turbo' ? 'Turbo' : 'RAW'}`
-      : [activeRefCount > 0 ? `H3 · ${activeRefCount} ref${activeRefCount === 1 ? '' : 's'}` : 'H3 IMAGE', h3.refine && 'K2', h3.kandinskySr && `SR ${h3.srScale ?? '2x'}`]
-          .filter(Boolean)
-          .join(' → ');
+      : [h3Head, h3.refine && 'K2', h3.kandinskySr && `SR ${h3.srScale ?? '2x'}`].filter(Boolean).join(' → ');
   const jobs = useRuntime((s) => s.jobs);
   const connection = useRuntime((s) => s.connection);
   const remaining = useRuntime((s) => s.queueRemaining);
@@ -256,17 +266,30 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
         )}
         <div className="flex flex-wrap items-center gap-1.5 px-2.5 pb-2.5 pt-1.5">
           {profile === 'h3' && (
-            <Chip
-              active={activeRefCount > 0}
-              onClick={() => refFileInput.current?.click()}
-              title="Add reference images for H3 (<Picture 1>, <Picture 2>, …) — or drag & drop images here"
-            >
-              <ImagePlus className="size-3.5 text-h3" />
-              <span>+ Refs</span>
-              {activeRefCount > 0 && (
-                <span className="rounded bg-h3/25 px-1 py-px font-mono text-[10px] text-h3">{activeRefCount}</span>
-              )}
-            </Chip>
+            <>
+              <Chip
+                active={activeModCount > 0}
+                onClick={() => onTool('refmods')}
+                title="Browse saved character RefMods or create from AI-Toolkit datasets"
+              >
+                <Layers className="size-3.5 text-h3" />
+                <span>RefMods</span>
+                {activeModCount > 0 && (
+                  <span className="rounded bg-h3/25 px-1 py-px font-mono text-[10px] text-h3">{activeModCount}</span>
+                )}
+              </Chip>
+              <Chip
+                active={activeRefCount > 0}
+                onClick={() => refFileInput.current?.click()}
+                title="Add reference images for H3 (<Picture 1>, <Picture 2>, …) — or drag & drop images here"
+              >
+                <ImagePlus className="size-3.5 text-h3" />
+                <span>+ Refs</span>
+                {activeRefCount > 0 && (
+                  <span className="rounded bg-h3/25 px-1 py-px font-mono text-[10px] text-h3">{activeRefCount}</span>
+                )}
+              </Chip>
+            </>
           )}
           <Chip
             onClick={() => {

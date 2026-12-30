@@ -30,7 +30,7 @@ export const PROFILE_META: Record<ProfileId, { label: string; sub: string; color
 export const badgeColor = (badge: string) =>
   badge.startsWith('K2')
     ? 'var(--color-k2)'
-    : badge.startsWith('H3')
+    : badge.startsWith('H3') || badge === 'REFMOD'
       ? 'var(--color-h3)'
       : badge === 'UPSCALE' || badge === 'KANDINSKY-SR'
         ? 'var(--color-sr)'

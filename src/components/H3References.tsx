@@ -4,11 +4,13 @@ import { CSS } from '@dnd-kit/utilities';
 import { Eye, EyeOff, GripVertical, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
-import { activeH3References } from '@/lib/pipelines';
+import { activeH3References, activeH3RefMods, refModTagsFor } from '@/lib/pipelines';
 import { comfy } from '@/services/comfyClient';
+import { useRefModLibrary } from '@/services/refmods';
 import { useRuntime, useStudio } from '@/store/studio';
 import type { H3ReferenceSlot, ImageRef } from '@/types/comfy';
 import { droppedFiles } from './hooks';
+import { insertRefModTag, RefModThumb } from './RefModsPanel';
 import { Thumb } from './Thumb';
 import { Button, IconButton, Section } from './ui/primitives';
 
@@ -293,20 +295,82 @@ function ReferenceRow({ slot, pictureNum }: { slot: H3ReferenceSlot; pictureNum?
   );
 }
 
-/** Compact inline reference pills shown inside the Composer ONLY when H3 is active and has reference images loaded. */
+/** Compact inline reference & RefMod pills shown inside the Composer ONLY when H3 is active. */
 export function H3ComposerRefsBar() {
   const profile = useStudio((s) => s.profile);
   const refs = useStudio((s) => s.h3.references ?? []);
+  const mods = useStudio((s) => s.h3.refMods ?? []);
+  const bindTags = useStudio((s) => Boolean(s.h3.refModBindTags));
   const update = useStudio((s) => s.updateH3Reference);
   const toggle = useStudio((s) => s.toggleH3Reference);
   const remove = useStudio((s) => s.removeH3Reference);
   const clear = useStudio((s) => s.clearH3References);
+  const toggleMod = useStudio((s) => s.toggleH3RefMod);
+  const removeMod = useStudio((s) => s.removeH3RefMod);
+  const clearMods = useStudio((s) => s.clearH3RefMods);
+  const datasetsDir = useRefModLibrary((s) => s.datasetsDir);
   const picNums = useMemo(() => pictureNumbersFor(refs), [refs]);
+  const activePhotoCount = picNums.size;
+  const modTags = useMemo(() => refModTagsFor(mods, activePhotoCount), [mods, activePhotoCount]);
 
-  if (profile !== 'h3' || refs.length === 0) return null;
+  if (profile !== 'h3' || (refs.length === 0 && mods.length === 0)) return null;
+
+  const activeModCount = activeH3RefMods(mods).length;
+  const showModTags = bindTags && activePhotoCount === 0 && activeModCount > 0;
 
   return (
     <div className="mx-3 flex items-center gap-1.5 overflow-x-auto border-t border-white/[0.06] py-2">
+      {mods.map((mod) => {
+        const display = mod.label?.trim() || mod.name.split('/').pop() || mod.name;
+        const tag = showModTags ? modTags.get(mod.id) : undefined;
+        return (
+          <div
+            key={mod.id}
+            className={cn(
+              'flex shrink-0 items-center gap-1.5 rounded-full border bg-h3/10 py-0.5 pl-0.5 pr-1.5 transition-opacity',
+              mod.enabled ? 'border-h3/50' : 'border-white/[0.06] opacity-45',
+            )}
+          >
+            <button
+              type="button"
+              onClick={() => toggleMod(mod.id)}
+              title={mod.enabled ? 'Click avatar to bypass RefMod' : 'Click avatar to enable RefMod'}
+              className="size-6 shrink-0 overflow-hidden rounded-full bg-ink-950"
+            >
+              <RefModThumb name={mod.name} source="refmod" datasetsDir={datasetsDir} size={96} className="size-full" />
+            </button>
+            {tag ? (
+              <button
+                type="button"
+                onClick={() => insertRefModTag(tag)}
+                title={`Click to insert ${tag} into prompt`}
+                className="shrink-0 font-mono text-[10.5px] font-semibold text-h3 hover:underline"
+              >
+                {tag}
+              </button>
+            ) : (
+              <span className="shrink-0 rounded bg-h3/20 px-1 py-px font-mono text-[9.5px] font-semibold text-h3">MOD</span>
+            )}
+            <span className="max-w-28 truncate text-[11px] font-medium text-ink-100" title={mod.name}>
+              {display}
+            </span>
+            {(mod.strength < 0.99 || (mod.copies ?? 1) > 1) && (
+              <span className="font-mono text-[10px] text-ink-400">
+                {mod.strength < 0.99 ? mod.strength.toFixed(2) : ''}
+                {(mod.copies ?? 1) > 1 ? ` ×${mod.copies}` : ''}
+              </span>
+            )}
+            <button
+              type="button"
+              aria-label={`Remove RefMod ${display}`}
+              onClick={() => removeMod(mod.id)}
+              className="rounded-full p-0.5 text-ink-400 transition-colors hover:text-danger"
+            >
+              <X className="size-3" />
+            </button>
+          </div>
+        );
+      })}
       {refs.map((slot) => {
         const num = picNums.get(slot.id);
         return (
@@ -355,11 +419,14 @@ export function H3ComposerRefsBar() {
           </div>
         );
       })}
-      {refs.length > 1 && (
+      {refs.length + mods.length > 1 && (
         <button
           type="button"
-          onClick={clear}
-          title="Clear all references"
+          onClick={() => {
+            if (refs.length) clear();
+            if (mods.length) clearMods();
+          }}
+          title="Clear all references and RefMods"
           className="flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-[10.5px] text-ink-500 transition-colors hover:bg-white/[0.06] hover:text-danger"
         >
           <Trash2 className="size-3" /> Clear

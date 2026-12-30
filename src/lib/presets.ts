@@ -27,6 +27,7 @@ export const DEFAULT_MODELS = {
     unet: 'h3\\FineView-MMh3image-int8-pruned-ComfyMCP.safetensors',
     textEncoder: 'qwen3vl_32b_minimax_h3_int8_convrot.safetensors',
     vae: 'p-h3-image_vae_int8_convrot.safetensors',
+    videoVae: 'minimax_h3_video_vae_int8_convrot.safetensors',
   },
   kandinsky: {
     srModel: 'kandinsky-sr\\kandinsky_image_sr_2.0_int8_convrot.safetensors',

@@ -7,11 +7,12 @@ import { useRuntime, useStudio } from '@/store/studio';
 import type { Krea2Style, ProfileId } from '@/types/comfy';
 import { isH3File, isKrea2File, PROFILE_META, useCombo } from './hooks';
 import { H3ReferencesPanel } from './H3References';
+import { H3RefModsSettingsSection } from './RefModsPanel';
 import { DimensionsPanel, LoraStack, SamplingControls } from './RightDeck';
 import { Button, FieldLabel, IconButton, ModelPicker, Section, Segmented, SliderField, Toggle } from './ui/primitives';
 
 /** Clean, progressive-disclosure settings layout: Presets -> Size -> Engine controls -> LoRAs -> Advanced. */
-export function EngineSettings() {
+export function EngineSettings({ onOpenRefMods }: { onOpenRefMods?: () => void }) {
   const profile = useStudio((s) => s.profile);
   return (
     <>
@@ -19,6 +20,7 @@ export function EngineSettings() {
       <DimensionsPanel />
       {profile === 'h3' && (
         <>
+          <H3RefModsSettingsSection onOpenRefMods={onOpenRefMods} />
           <H3ReferencesPanel />
           <H3EnhancePanel />
         </>
@@ -277,9 +279,20 @@ function AdvancedPanel() {
               <FieldLabel hint="Qwen3-VL 32B">Text encoder</FieldLabel>
               <ModelPicker value={h.textEncoder} options={clips} onChange={(textEncoder) => updateH3({ textEncoder })} filter={(n) => /minimax|h3/i.test(n)} />
             </div>
-            <div>
-              <FieldLabel>H3 VAE</FieldLabel>
-              <ModelPicker value={h.vae} options={vaes} onChange={(vae) => updateH3({ vae })} filter={isH3File} />
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <FieldLabel>H3 Image VAE</FieldLabel>
+                <ModelPicker value={h.vae} options={vaes} onChange={(vae) => updateH3({ vae })} filter={isH3File} />
+              </div>
+              <div>
+                <FieldLabel hint="RefMods">H3 Video VAE</FieldLabel>
+                <ModelPicker
+                  value={h.videoVae ?? 'minimax_h3_video_vae_int8_convrot.safetensors'}
+                  options={vaes}
+                  onChange={(videoVae) => updateH3({ videoVae })}
+                  filter={(n) => isH3File(n) && /video/i.test(n)}
+                />
+              </div>
             </div>
             {h.refine && (
               <div>

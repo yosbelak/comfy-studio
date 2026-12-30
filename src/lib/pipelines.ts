@@ -8,7 +8,8 @@
  *            (prompt + size, gives positive and the latent) -> ConditioningZeroOut negative -> KSampler cfg 1.
  *   H3 can end in a Krea 2 refine pass (img2img over the decoded image), see buildPrompt.
  */
-import type { ApiPrompt, GenerationRequest, H3ReferenceSlot, ImageRef, Krea2Style, LoraSlot, RefineSettings } from '@/types/comfy';
+import type { ApiPrompt, GenerationRequest, H3ReferenceSlot, H3RefModSlot, ImageRef, Krea2Style, LoraSlot, RefineSettings } from '@/types/comfy';
+import { DEFAULT_MODELS } from './presets';
 import { engineSize, snap } from './text';
 import { detectAnchors, insertBefore, setInputs, spliceLoraChain, validateGraph, type GraphIssue } from './workflowMutator';
 
@@ -29,12 +30,41 @@ export function activeH3References(refs?: H3ReferenceSlot[]): H3ReferenceSlot[] 
   return (refs ?? []).filter((ref) => ref.enabled && !!ref.image?.filename);
 }
 
+/** Active saved H3 RefMods in loader order (up to 8 slots, visual-only for H3 Image). */
+export function activeH3RefMods(mods?: H3RefModSlot[]): H3RefModSlot[] {
+  return (mods ?? [])
+    .filter((m) => m.enabled && !!m.name?.trim() && m.name !== '(none)' && m.strength > 0)
+    .slice(0, 8);
+}
+
+/** Map each active RefMod slot id to its 1-based `<Video N>` or `<Picture N>` label (matching MiniMaxH3RefModTextEncode). */
+export function refModTagsFor(mods?: H3RefModSlot[], photoRefCount = 0): Map<string, string> {
+  const map = new Map<string, string>();
+  let pic = photoRefCount;
+  let vid = 0;
+  for (const m of activeH3RefMods(mods)) {
+    const isImage = m.kind === 'image';
+    if (isImage) {
+      pic += 1;
+      map.set(m.id, `<Picture ${pic}>`);
+    } else {
+      vid += 1;
+      map.set(m.id, `<Video ${vid}>`);
+    }
+  }
+  return map;
+}
+
 export function profileBadge(req: Pick<GenerationRequest, 'profile' | 'krea2' | 'h3' | 'img2img' | 'kandinsky'>): string {
   if (req.profile === 'krea2') return req.img2img ? `K2-I2I${req.kandinsky ? '-SR' : ''}` : req.krea2.variant === 'turbo' ? 'K2-TURBO' : 'K2-RAW';
   const hasRefs = activeH3References(req.h3.references).length > 0;
+  const hasMods = activeH3RefMods(req.h3.refMods).length > 0;
   const sr = req.h3.kandinskySr && req.h3.srModel && req.h3.srVae ? '-SR' : '';
-  if (refineOf(req)) return hasRefs ? `H3-REF-K2${sr}` : `H3-K2${sr}`;
-  return hasRefs ? `H3-REF${sr}` : `H3-IMG${sr}`;
+  const k2 = refineOf(req) ? '-K2' : '';
+  if (hasRefs && hasMods) return `H3-REF-MOD${k2}${sr}`;
+  if (hasMods) return `H3-MOD${k2}${sr}`;
+  if (hasRefs) return `H3-REF${k2}${sr}`;
+  return refineOf(req) ? `H3-K2${sr}` : `H3-IMG${sr}`;
 }
 
 function today(): string {
@@ -160,6 +190,8 @@ export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
   if (r.profile === 'h3') {
     const refInputs: Record<string, [string, number]> = {};
     const refs = activeH3References(r.h3.references);
+    const mods = activeH3RefMods(r.h3.refMods);
+    const useTagBind = mods.length > 0 && Boolean(r.h3.refModBindTags) && refs.length === 0;
     refs.forEach((slot, idx) => {
       const id = `ref_${idx + 1}`;
       const ref = slot.image;
@@ -167,8 +199,73 @@ export function buildPrompt(r: GenerationRequest, seed: number): BuildResult {
       g[id] = { class_type: 'LoadImage', inputs: { image: annotated }, _meta: { title: `Reference ${idx + 1} (<Picture ${idx + 1}>)` } };
       refInputs[`images.image_${idx}`] = [id, 0];
     });
-    g = setInputs(g, 'pos', { prompt: composePositive(r), width: s.width, height: s.height, ...refInputs });
+    g = setInputs(g, 'pos', { prompt: useTagBind ? '' : composePositive(r), width: s.width, height: s.height, ...refInputs });
     g = setInputs(g, 'latent', { amount: s.batch });
+
+    if (mods.length > 0) {
+      const retention = Math.min(1, Math.max(0, r.h3.refModRetention ?? 1.0));
+      const loaderInputs: Record<string, string | number | boolean> = { show_info: false };
+      for (let i = 1; i <= 8; i++) {
+        const m = mods[i - 1];
+        const slotStrength = m ? Math.min(1, Math.max(0, useTagBind ? m.strength * retention : m.strength)) : 1.0;
+        loaderInputs[`mod_${i}`] = m ? m.name : '(none)';
+        loaderInputs[`strength_${i}`] = Math.round(slotStrength * 1000) / 1000;
+        // Tag-bound text encoding assigns 1 tag per loader entry, so keep copies=1 there to preserve 1:1 <Video N> numbering
+        loaderInputs[`copies_${i}`] = m && !useTagBind ? Math.max(1, Math.min(10, Math.round(m.copies ?? 1))) : 1;
+        // Strip any audio tracks from bundles/audio mods — MiniMaxH3ImageModel has no audio stream
+        loaderInputs[`components_${i}`] = 'Visual';
+        loaderInputs[`visual_strength_${i}`] = 1.0;
+        loaderInputs[`audio_strength_${i}`] = 0.0;
+      }
+      g.refmods_loader = {
+        class_type: 'MiniMaxH3RefModsLoader',
+        inputs: loaderInputs,
+        _meta: { title: `Load ${mods.length} RefMod${mods.length === 1 ? '' : 's'}` },
+      };
+
+      if (useTagBind) {
+        g.refmods_vae = {
+          class_type: 'VAELoader',
+          inputs: { vae_name: r.h3.videoVae || DEFAULT_MODELS.h3.videoVae },
+          _meta: { title: 'H3 video VAE (RefMod tags)' },
+        };
+        g.refmods_encode = {
+          class_type: 'MiniMaxH3RefModTextEncode',
+          inputs: {
+            clip: ['clip', 0],
+            mods: ['refmods_loader', 0],
+            prompt: composePositive(r),
+            reference_fps: 24.0,
+            max_total_tokens: 0,
+            vae: ['refmods_vae', 0],
+          },
+          _meta: { title: `Encode prompt + ${mods.length} RefMod tag${mods.length === 1 ? '' : 's'}` },
+        };
+        g = setInputs(g, a.sampler, { positive: ['refmods_encode', 0] });
+        if (a.negative && g[a.negative]?.class_type === 'ConditioningZeroOut') {
+          g = setInputs(g, a.negative, { conditioning: ['refmods_encode', 0] });
+        }
+      } else {
+        g.refmods_apply = {
+          class_type: 'MiniMaxH3RefModApply',
+          inputs: {
+            conditioning: ['pos', 0],
+            mods: ['refmods_loader', 0],
+            override: false,
+            retention,
+            curve_direction: 'constant',
+            scramble_seed: -1,
+            curve_shape: 'linear',
+            curve_value: 1.0,
+          },
+          _meta: { title: `Apply ${mods.length} RefMod${mods.length === 1 ? '' : 's'}` },
+        };
+        g = setInputs(g, a.sampler, { positive: ['refmods_apply', 0] });
+        if (a.negative && g[a.negative]?.class_type === 'ConditioningZeroOut') {
+          g = setInputs(g, a.negative, { conditioning: ['refmods_apply', 0] });
+        }
+      }
+    }
   }
   if (r.profile === 'krea2' && r.img2img?.image) {
     // image-to-image: the picture, scaled to the chosen size, replaces the empty latent
@@ -364,5 +461,94 @@ export function buildKandinskyUpscalePrompt(
     cur = ['sr_down', 0];
   }
   g.save = { class_type: 'SaveImage', inputs: { images: cur, filename_prefix: `${prefix}/${today()}/KANDINSKY-SR` }, _meta: { title: 'studio:save' } };
+  return g;
+}
+
+export interface RefModCreateOptions {
+  name: string;
+  /** Folder path containing staged source images (e.g. models/refmods/<name>_refs). */
+  stageDir?: string;
+  /** Fallback uploaded ImageRefs when staging endpoint isn't available. */
+  images?: ImageRef[];
+  videoVae?: string;
+  mode?: 'Full Reference' | 'Compressed Reference';
+  conceptType?: 'identity' | 'pose_motion' | 'clothing' | 'background' | 'style' | 'generic';
+  refResolution?: number;
+  maxItems?: number;
+  maxTokens?: number;
+  description?: string;
+}
+
+/** Build a queueable ComfyUI graph that creates and saves a MiniMax H3 RefMod (.safetensors) into models/refmods/. */
+export function buildRefModCreatePrompt(opts: RefModCreateOptions): ApiPrompt {
+  const name = opts.name.trim();
+  const mode = opts.mode ?? 'Full Reference';
+  const refResolution = Math.max(256, Math.min(2048, Math.round((opts.refResolution ?? 448) / 64) * 64));
+  const maxItems = Math.max(1, Math.min(64, Math.round(opts.maxItems ?? 24)));
+  const maxTokens = Math.max(0, Math.round(opts.maxTokens ?? 0));
+  const vaeName = opts.videoVae || DEFAULT_MODELS.h3.videoVae;
+
+  const g: ApiPrompt = {
+    vae: {
+      class_type: 'VAELoader',
+      inputs: { vae_name: vaeName },
+      _meta: { title: 'H3 video VAE' },
+    },
+  };
+
+  const extractInputs: Record<string, any> = {
+    vae: ['vae', 0],
+    name,
+    mode,
+    concept_type: opts.conceptType ?? 'identity',
+    background_retention: 0.0,
+    ref_resolution: refResolution,
+    pool_h: 16,
+    pool_w: 16,
+    latent_frames: 16,
+    identity: mode === 'Compressed Reference' ? 500 : 0,
+    merge: false,
+    motion_only: false,
+    multiplier: 1,
+    max_tokens: maxTokens,
+    extraction_preset: 'manual',
+    subfolder: '',
+    description: opts.description?.trim() || `RefMod dataset ${name}`,
+    save: true,
+    budget_policy: 'truncate',
+  };
+
+  if (opts.stageDir) {
+    g.folder = {
+      class_type: 'MiniMaxH3RefModFolderLoader',
+      inputs: {
+        folder: opts.stageDir,
+        max_items: maxItems,
+        max_frames: 240,
+        max_edge: Math.max(1024, refResolution),
+      },
+      _meta: { title: `Load dataset (${name})` },
+    };
+    extractInputs.refs_bundle = ['folder', 0];
+  } else {
+    const imgs = (opts.images ?? []).slice(0, 16);
+    imgs.forEach((ref, idx) => {
+      const id = `img_${idx + 1}`;
+      const annotated = `${ref.subfolder ? `${ref.subfolder}/` : ''}${ref.filename} [${ref.type}]`;
+      g[id] = { class_type: 'LoadImage', inputs: { image: annotated }, _meta: { title: `Source ${idx + 1}` } };
+      extractInputs[`refs_image.ref_image_${idx}`] = [id, 0];
+    });
+  }
+
+  g.extract = {
+    class_type: 'MiniMaxH3RefModExtract',
+    inputs: extractInputs,
+    _meta: { title: `Create RefMod · ${name}` },
+  };
+  g.out = {
+    class_type: 'PreviewAny',
+    inputs: { source: ['extract', 1] },
+    _meta: { title: 'RefMod details' },
+  };
   return g;
 }

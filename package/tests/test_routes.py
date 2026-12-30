@@ -25,10 +25,12 @@ def load_package(routes):
     fake = types.ModuleType("server")
     fake.PromptServer = types.SimpleNamespace(instance=types.SimpleNamespace(routes=routes))
     sys.modules["server"] = fake
-    # and for folder_paths: an output dir and a user dir in a temp folder
+    # and for folder_paths: output, input, models, and user dirs in a temp folder
     fp = types.ModuleType("folder_paths")
+    fp.models_dir = os.path.join(TMP, "models")
     fp.get_user_directory = lambda: os.path.join(TMP, "user")
-    fp.get_directory_by_type = lambda t: os.path.join(TMP, "output") if t == "output" else None
+    fp.get_folder_paths = lambda k: [os.path.join(TMP, "models", "refmods")] if k == "refmods" else []
+    fp.get_directory_by_type = lambda t: os.path.join(TMP, t) if t in ("output", "input") else None
     sys.modules["folder_paths"] = fp
     spec = importlib.util.spec_from_file_location("comfy_studio", os.path.join(HERE, "__init__.py"))
     mod = importlib.util.module_from_spec(spec)
@@ -120,6 +122,60 @@ async def main():
         assert res(sample_items, "minimax-h3-prompt-rewriter-qwen3.8-27b-ref2va-heretic") == "h3-rewriter-heretic-q4"
         assert res([{"modelKey": "minimax-h3-prompt-rewriter-qwen3.8-27b-ref2va-heretic", "vision": True}], "minimax-h3-prompt-rewriter-qwen3.8-27b-ref2va-heretic") == "minimax-h3-prompt-rewriter-qwen3.8-27b-ref2va-heretic"
         assert res(sample_items[:1], "minimax-h3-prompt-rewriter-qwen3.8-27b-ref2va-heretic") == "minimax-h3-prompt-rewriter-qwen3.8-27b-ref2va-heretic"
+
+        # RefMods listing, thumbnail serving & AI-Toolkit dataset staging
+        import json, struct
+        refmods_dir = os.path.join(TMP, "models", "refmods")
+        datasets_dir = os.path.join(TMP, "datasets")
+        os.makedirs(os.path.join(refmods_dir, "Asa_refs"), exist_ok=True)
+        os.makedirs(os.path.join(datasets_dir, "Asa"), exist_ok=True)
+        os.makedirs(os.path.join(datasets_dir, "wonyoung"), exist_ok=True)
+        os.makedirs(os.path.join(datasets_dir, "Not Ready"), exist_ok=True)
+        Image.new("RGB", (600, 900), (80, 120, 200)).save(os.path.join(refmods_dir, "Asa_refs", "01_shot.jpg"))
+        Image.new("RGB", (600, 900), (90, 130, 210)).save(os.path.join(datasets_dir, "Asa", "img1.jpg"))
+        for k in range(5):
+            Image.new("RGB", (800, 1200), (100 + k, 80, 160)).save(os.path.join(datasets_dir, "wonyoung", f"shot_{k}.jpg"))
+        Image.new("RGB", (400, 400)).save(os.path.join(datasets_dir, "wonyoung", "shot_0.thumbnail.jpg"))
+        Image.new("RGB", (800, 800)).save(os.path.join(datasets_dir, "Not Ready", "skip.jpg"))
+
+        hdr = json.dumps({
+            "__metadata__": {
+                "refmod_meta": json.dumps({
+                    "name": "Asa",
+                    "kind": "video",
+                    "latent_t": 24,
+                    "latent_h": 42,
+                    "latent_w": 28,
+                    "mode": "encode",
+                    "pool": "full-res 448x672px",
+                    "concept_type": "identity",
+                    "description": "RefMod dataset Asa",
+                })
+            },
+            "latent": {"dtype": "F16", "shape": [1, 24, 24, 42, 28], "data_offsets": [0, 0]},
+        }).encode("utf-8")
+        with open(os.path.join(refmods_dir, "Asa.safetensors"), "wb") as fp_st:
+            fp_st.write(struct.pack("<Q", len(hdr)) + hdr)
+
+        r = await client.get("/studio/refmods", params={"datasets_dir": datasets_dir})
+        assert r.status == 200, r.status
+        rm_data = await r.json()
+        assert [m["name"] for m in rm_data["refmods"]] == ["Asa"], rm_data
+        assert rm_data["refmods"][0]["tokens"] == 24 * 21 * 14 and rm_data["refmods"][0]["hasThumb"] is True
+        assert [(d["name"], d["built"], d["imageCount"]) for d in rm_data["datasets"]] == [("Asa", True, 1), ("wonyoung", False, 5)], rm_data["datasets"]
+
+        r = await client.get("/studio/refmod/thumb", params={"name": "Asa", "source": "refmod", "size": "240"})
+        assert r.status == 200 and Image.open(io.BytesIO(await r.read())).size == (160, 240)
+        r = await client.get("/studio/refmod/thumb", params={"name": "wonyoung", "source": "dataset", "datasets_dir": datasets_dir, "size": "240"})
+        assert r.status == 200 and Image.open(io.BytesIO(await r.read())).size == (160, 240)
+        r = await client.get("/studio/refmod/thumb", params={"name": "../Asa", "source": "dataset", "datasets_dir": datasets_dir})
+        assert r.status == 404
+
+        r = await client.post("/studio/refmod/stage-dataset", json={"dataset": "wonyoung", "name": "wonyoung", "datasetsDir": datasets_dir, "maxItems": 3})
+        assert r.status == 200, await r.text()
+        staged = await r.json()
+        assert staged["name"] == "wonyoung" and staged["count"] == 3 and os.path.isdir(staged["stageDir"])
+        assert len(os.listdir(staged["stageDir"])) == 3
     print(f"ok: /studio/ serves index + {len(assets)} assets + /studio/llm/*")
 
 

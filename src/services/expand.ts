@@ -8,9 +8,9 @@
  */
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import type { ApiPrompt, H3ReferenceSlot, ProfileId } from '@/types/comfy';
+import type { ApiPrompt, H3ReferenceSlot, H3RefModSlot, ProfileId } from '@/types/comfy';
 import { newId } from '@/lib/browser';
-import { activeH3References } from '@/lib/pipelines';
+import { activeH3References, activeH3RefMods, refModTagsFor } from '@/lib/pipelines';
 import { browserStorage, onHistoryPromptSync, useRuntime, useStudio } from '@/store/studio';
 import { cancelJob, generate } from './generation';
 import {
@@ -33,11 +33,17 @@ export const H3_BREAK_WORDS = 600;
 export type ExpandMode = 'auto' | 'krea2' | 'h3-t2i' | 'h3-ref';
 export type ResolvedExpandMode = 'krea2' | 'h3-t2i' | 'h3-ref';
 
-export function resolveExpandMode(mode: ExpandMode, profile: ProfileId, activeRefCount: number): ResolvedExpandMode {
+export function resolveExpandMode(
+  mode: ExpandMode,
+  profile: ProfileId,
+  activeRefCount: number,
+  activeRefModCount = 0,
+  refModBindTags = false,
+): ResolvedExpandMode {
   // Krea 2 has no H3 reference conditioning or H3 T2I pipeline: never leak H3 expand modes while Krea 2 is selected
   if (profile === 'krea2') return 'krea2';
   if (mode === 'h3-t2i' || mode === 'h3-ref') return mode;
-  return activeRefCount > 0 ? 'h3-ref' : 'h3-t2i';
+  return activeRefCount > 0 || (activeRefModCount > 0 && refModBindTags) ? 'h3-ref' : 'h3-t2i';
 }
 
 const KREA2_RULES =
@@ -47,7 +53,7 @@ const H3_T2I_RULES =
   "Convert the user's seed into one rich, natural-language English caption for the MiniMax H3 Image model and its Qwen3-VL 32B text encoder. Preserve every hard fact from the seed: named people or entities, exact subject count, left/right/top/bottom order, style, medium, and exact visible wording wrapped in double quotes (stating where the text sits and how it is rendered). Solve scene geometry before pose detail: establish one clear camera viewpoint first, place subjects explicitly at screen-left, center, or screen-right and foreground/midground/background depth, and state explicit camera-relative body orientation (front-facing, front three-quarter, left-facing profile, right-facing profile, back-facing) consistent with gaze, torso lean, and shadows. When hands, handshakes, grips, or facial expressions are central, choose readable medium or waist-up framing, state exact hand/limb contact, and describe concrete visible facial cues (crinkled eyes, raised cheeks, open laugh, sideways glance) instead of vague emotion labels. Ground realism with directional lighting, shadows, skin/fabric/material textures, depth of field, and atmosphere using positive constraints only (H3 runs at CFG 1 with zeroed negatives). Never output markdown, headings, bullets, JSON, prompt labels, negative prompts, or meta commentary. Aim for roughly 180-320 words and return only the final prompt as one continuous plain-text paragraph.";
 
 const H3_REF_RULES =
-  "You are a MiniMax H3 Image multi-reference and image-editing prompt specialist. Rewrite the user's short request into one continuous plain-text English paragraph following MiniMax H3 Image's three-part reference structure, with NO headings, NO labels like 'Part 1' or 'Section 1', NO bullets, NO markdown, NO JSON, NO backticks around tags, and NO negative prompt section. Write the three logical parts seamlessly in order: (1) Natural Reference Element Identification: assign <Subject 1>, <Subject 2>, ... only to source-derived elements from the active reference pictures that remain visible or transfer a property in the target image, defining each naturally with its explicit <Picture N> tag (for example, 'The man in <Picture 1> is <Subject 1>. The man in <Picture 2> is <Subject 2>.'). Never use ranges or vague phrases like 'the reference images' or 'all inputs'. Target-only new backgrounds or newly added objects get no <Subject N>. (2) Target Overview and Independent Relationships: write one natural sentence starting with 'The target image' that describes the overall intended scene using the <Subject N> tokens, then give EACH defined Subject its own separate preservation/change sentence (never merge multiple Subjects into one clause): use '<Subject N> is fully preserved.' only when the entire Subject is completely unchanged; use partially preserved when identity/hair/build remain while pose, expression, clothing, or lighting change; or state attribute transfer / weak reference when borrowing a color, garment, or style. (3) Changed and Newly Introduced Target Details Only: vividly describe only what changes or is newly introduced—explicit screen-left/screen-right placement, camera-relative body orientation (front-facing, front three-quarter, side profile), readable waist-up/medium framing when faces or hands matter, exact hand/limb contact, concrete visible expression cues (eyes crinkled, head tilted back, open natural laugh, amused half-smile, gaze direction), clothing, setting, lighting direction, shadows, materials, depth of field, and seamless integration. Strict non-repetition: never visually re-describe a fully preserved Subject after its clause (use bare <Subject N> only as a spatial anchor), and for partially preserved Subjects describe only their changed attributes. Preserve exact requested text in quotes. Aim for roughly 180-360 words and return only the final single-paragraph prompt.";
+  "You are a MiniMax H3 Image multi-reference and image-editing prompt specialist. Rewrite the user's short request into one continuous plain-text English paragraph following MiniMax H3 Image's three-part reference structure, with NO headings, NO labels like 'Part 1' or 'Section 1', NO bullets, NO markdown, NO JSON, NO backticks around tags, and NO negative prompt section. Write the three logical parts seamlessly in order: (1) Natural Reference Element Identification: assign <Subject 1>, <Subject 2>, ... only to source-derived elements from the active reference inputs that remain visible or transfer a property in the target image, defining each naturally with its exact provided tag (<Picture N> or <Video N>, for example, 'The man in <Picture 1> is <Subject 1>. The woman in <Video 1> is <Subject 2>.'). Never use ranges or vague phrases like 'the reference images' or 'all inputs'. Target-only new backgrounds or newly added objects get no <Subject N>. (2) Target Overview and Independent Relationships: write one natural sentence starting with 'The target image' that describes the overall intended scene using the <Subject N> tokens, then give EACH defined Subject its own separate preservation/change sentence (never merge multiple Subjects into one clause): use '<Subject N> is fully preserved.' only when the entire Subject is completely unchanged; use partially preserved when identity/hair/build remain while pose, expression, clothing, or lighting change; or state attribute transfer / weak reference when borrowing a color, garment, or style. (3) Changed and Newly Introduced Target Details Only: vividly describe only what changes or is newly introduced—explicit screen-left/screen-right placement, camera-relative body orientation (front-facing, front three-quarter, side profile), readable waist-up/medium framing when faces or hands matter, exact hand/limb contact, concrete visible expression cues (eyes crinkled, head tilted back, open natural laugh, amused half-smile, gaze direction), clothing, setting, lighting direction, shadows, materials, depth of field, and seamless integration. Strict non-repetition: never visually re-describe a fully preserved Subject after its clause (use bare <Subject N> only as a spatial anchor), and for partially preserved Subjects describe only their changed attributes. Preserve exact requested text in quotes. Aim for roughly 180-360 words and return only the final single-paragraph prompt.";
 
 export const systemPrompt = (mode: ResolvedExpandMode = 'krea2') => {
   if (mode === 'h3-ref') return H3_REF_RULES;
@@ -55,18 +61,42 @@ export const systemPrompt = (mode: ResolvedExpandMode = 'krea2') => {
   return `You are a prompt-only cinematography and visual-language specialist for the Krea 2 image model and its Qwen3-VL text encoder. ${KREA2_RULES}`;
 };
 
-export function formatExpandUserPrompt(seed: string, mode: ResolvedExpandMode, refs?: H3ReferenceSlot[]): string {
-  if (mode !== 'h3-ref') return `Seed:\n${seed}`;
-  const active = activeH3References(refs);
-  if (active.length === 0) {
-    return `Active reference images: none pre-attached (assume <Picture 1>, <Picture 2>, ... as implied by the request).\n\nSeed:\n${seed}`;
+export function formatExpandUserPrompt(
+  seed: string,
+  mode: ResolvedExpandMode,
+  refs?: H3ReferenceSlot[],
+  refMods?: H3RefModSlot[],
+  refModBindTags = false,
+): string {
+  const activeRefs = activeH3References(refs);
+  const activeMods = activeH3RefMods(refMods);
+
+  if (mode === 'h3-t2i' && activeMods.length > 0 && !refModBindTags) {
+    const names = activeMods.map((m) => m.label?.trim() || m.name.split('/').pop() || m.name).join(', ');
+    return `Active H3 character RefMod(s) injected directly into DiT conditioning: ${names}. Do NOT write <Picture N> or <Video N> tags for them; describe the subject naturally in the scene so the RefMod supplies their exact facial identity.\n\nSeed:\n${seed}`;
   }
-  const lines = active.map((slot, idx) => {
+
+  if (mode !== 'h3-ref') return `Seed:\n${seed}`;
+
+  const lines: string[] = [];
+  activeRefs.forEach((slot, idx) => {
     const label = slot.label?.trim();
     const file = slot.image.filename;
-    return `- <Picture ${idx + 1}>: ${label ? `${label} (file: ${file})` : file}`;
+    lines.push(`- <Picture ${idx + 1}>: ${label ? `${label} (file: ${file})` : file}`);
   });
-  return `Active reference images in studio (use these exact <Picture N> numbers):\n${lines.join('\n')}\n\nSeed:\n${seed}`;
+  if (activeMods.length > 0 && refModBindTags && activeRefs.length === 0) {
+    const tags = refModTagsFor(activeMods, 0);
+    activeMods.forEach((mod) => {
+      const tag = tags.get(mod.id) ?? '<Video 1>';
+      const label = mod.label?.trim() || mod.name.split('/').pop() || mod.name;
+      lines.push(`- ${tag}: ${label} (RefMod: ${mod.name})`);
+    });
+  }
+
+  if (lines.length === 0) {
+    return `Active reference images: none pre-attached (assume <Picture 1>, <Picture 2>, ... as implied by the request).\n\nSeed:\n${seed}`;
+  }
+  return `Active reference inputs in studio (use these exact tags):\n${lines.join('\n')}\n\nSeed:\n${seed}`;
 }
 
 export const countWords = (s: string) => s.split(/\s+/).filter(Boolean).length;
@@ -118,7 +148,7 @@ export function capWords(text: string, max = MAX_WORDS): string {
 export function buildExpandPrompt(
   seed: string,
   captioner: Captioner,
-  opts: { mode?: ResolvedExpandMode; refs?: H3ReferenceSlot[] } = {},
+  opts: { mode?: ResolvedExpandMode; refs?: H3ReferenceSlot[]; refMods?: H3RefModSlot[]; refModBindTags?: boolean } = {},
 ): ApiPrompt {
   const mode = opts.mode ?? 'krea2';
   return {
@@ -127,7 +157,7 @@ export function buildExpandPrompt(
       class_type: 'TextGenerate',
       inputs: {
         clip: ['clip', 0],
-        prompt: `${systemPrompt(mode)}\n\n${formatExpandUserPrompt(seed, mode, opts.refs)}`,
+        prompt: `${systemPrompt(mode)}\n\n${formatExpandUserPrompt(seed, mode, opts.refs, opts.refMods, opts.refModBindTags)}`,
         max_length: mode === 'krea2' ? 512 : 768,
         sampling_mode: 'on',
         'sampling_mode.temperature': 0.7,
@@ -209,12 +239,14 @@ function buildExpandWork(
   c: Captioner,
   mode: ResolvedExpandMode,
   refs?: H3ReferenceSlot[],
+  refMods?: H3RefModSlot[],
+  refModBindTags = false,
 ): { graph?: ApiPrompt; httpFallback?: Qwen38ChatRequest } {
   if (isLmStudioModel(c.clip_name)) {
     const req: Qwen38ChatRequest = {
       model: lmStudioModelName(c.clip_name),
       system: systemPrompt(mode),
-      prompt: formatExpandUserPrompt(seed, mode, refs),
+      prompt: formatExpandUserPrompt(seed, mode, refs, refMods, refModBindTags),
       max_tokens: mode === 'krea2' ? 768 : 1024,
       temperature: 0.7,
       top_p: 0.9,
@@ -222,7 +254,7 @@ function buildExpandWork(
     };
     return hasLmStudioNode() ? { graph: buildLmStudioChatPrompt(req) } : { httpFallback: req };
   }
-  return { graph: buildExpandPrompt(seed, c, { mode, refs }) };
+  return { graph: buildExpandPrompt(seed, c, { mode, refs, refMods, refModBindTags }) };
 }
 
 /** Queue a prompt expansion job. Can be called repeatedly while other jobs or renders are running. */
@@ -240,7 +272,9 @@ export async function expand(): Promise<void> {
 
   const studio = useStudio.getState();
   const refs = activeH3References(studio.h3.references);
-  const resolved = resolveExpandMode(mode, studio.profile, refs.length);
+  const refMods = activeH3RefMods(studio.h3.refMods);
+  const refModBindTags = Boolean(studio.h3.refModBindTags) && refs.length === 0;
+  const resolved = resolveExpandMode(mode, studio.profile, refs.length, refMods.length, refModBindTags);
   const wordCap = resolved === 'krea2' ? MAX_WORDS : H3_MAX_WORDS;
 
   const id = newId(8);
@@ -263,7 +297,7 @@ export async function expand(): Promise<void> {
 
   try {
     await queueTextWork({
-      ...buildExpandWork(seed, c, resolved, refs),
+      ...buildExpandWork(seed, c, resolved, refs, refMods, refModBindTags),
       kind: 'expand',
       onPromptId: (promptId) => patchExpandJob(id, { promptId }),
       onStart: () => {

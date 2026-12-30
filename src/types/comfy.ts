@@ -268,13 +268,37 @@ export interface H3ReferenceSlot {
   label?: string;
 }
 
+/** Saved RefMod (.safetensors in models/refmods/) loaded via MiniMaxH3RefModsLoader. */
+export interface H3RefModSlot {
+  id: string;
+  /** Relative name under models/refmods/ without .safetensors (e.g. "Asa"). */
+  name: string;
+  enabled: boolean;
+  /** 0..1, default 1.0 */
+  strength: number;
+  /** 1..3 (or up to 10), default 1 */
+  copies: number;
+  /** Optional subject label used by Expand / UI (defaults to display name). */
+  label?: string;
+  /** Modality kind reported by the library ('video' for multi-photo stacks, 'image' for single frame). */
+  kind?: 'image' | 'video' | 'audio' | 'bundle';
+}
+
 /** MiniMax H3 Image: diffusion model, Qwen3-VL 32B text encoder (CLIPLoader type minimax), H3 image VAE. */
 export interface H3Settings extends RefineSettings {
   unet: string;
   textEncoder: string;
   vae: string;
+  /** H3 Video VAE used for creating RefMods and optional Bind-Tags text encoding. */
+  videoVae?: string;
   /** Optional multi-reference pictures (<Picture 1>, <Picture 2>, ...) anchored via H3 VAE + Qwen3-VL. */
   references?: H3ReferenceSlot[];
+  /** Saved H3 RefMods (.safetensors character/concept packs) applied to H3 Image conditioning. */
+  refMods?: H3RefModSlot[];
+  /** Master retention multiplier on MiniMaxH3RefModApply (0..1, default 1.0). */
+  refModRetention?: number;
+  /** When true (and no raw photo refs), present RefMods to Qwen3-VL via MiniMaxH3RefModTextEncode (<Video N> / <Picture N>). */
+  refModBindTags?: boolean;
   /** Optional Kandinsky ImageSR 2.0 sharpening/upscale pass after H3 (or after H3 -> Krea 2 refine). */
   kandinskySr?: boolean;
   srModel?: string;

@@ -7,6 +7,7 @@ import type {
   Krea2Settings,
   LoraSlot,
   H3ReferenceSlot,
+  H3RefModSlot,
   H3Settings,
   ImageRef,
   Img2ImgSettings,
@@ -33,7 +34,15 @@ const H3_KANDINSKY_DEFAULT = {
   downsizeEnabled: true,
   downsizeMp: 4,
 };
-const H3_DEFAULT: H3Settings = { ...DEFAULT_MODELS.h3, ...REFINE, ...H3_KANDINSKY_DEFAULT, references: [] };
+const H3_DEFAULT: H3Settings = {
+  ...DEFAULT_MODELS.h3,
+  ...REFINE,
+  ...H3_KANDINSKY_DEFAULT,
+  references: [],
+  refMods: [],
+  refModRetention: 1.0,
+  refModBindTags: false,
+};
 
 const samplingDefaults: Record<ProfileId, SamplingParams> = {
   krea2: { seed: 0, seedMode: 'random', steps: 8, cfg: 1, shift: 0, sampler: 'er_sde', scheduler: 'simple', width: 1536, height: 2736, batch: 1, kitchenAttention: true },
@@ -71,6 +80,12 @@ export interface StudioState {
   removeH3Reference: (id: string) => void;
   reorderH3References: (from: number, to: number) => void;
   clearH3References: () => void;
+  addH3RefMod: (name: string, opts?: { label?: string; kind?: H3RefModSlot['kind']; strength?: number; copies?: number }) => void;
+  updateH3RefMod: (id: string, patch: Partial<H3RefModSlot>) => void;
+  toggleH3RefMod: (id: string) => void;
+  removeH3RefMod: (id: string) => void;
+  reorderH3RefMods: (from: number, to: number) => void;
+  clearH3RefMods: () => void;
   updateImg2Img: (patch: Partial<Img2ImgSettings>) => void;
   setMegapixels: (mp: number) => void;
   updateDenoise: (patch: Partial<Pick<StudioState, 'denoiseMp' | 'denoiseUpscale'>>) => void;
@@ -192,6 +207,61 @@ export const useStudio = create<StudioState>()(
           return { h3: { ...s.h3, references: list } };
         }),
       clearH3References: () => set((s) => ({ h3: { ...s.h3, references: [] } })),
+      addH3RefMod: (name, opts) =>
+        set((s) => {
+          const clean = name.trim();
+          if (!clean) return {};
+          const existing = s.h3.refMods ?? [];
+          if (existing.length >= 8) return {};
+          const display = clean.split('/').pop() ?? clean;
+          return {
+            h3: {
+              ...s.h3,
+              refMods: [
+                ...existing,
+                {
+                  id: uid(),
+                  name: clean,
+                  enabled: true,
+                  strength: opts?.strength ?? 1.0,
+                  copies: opts?.copies ?? 1,
+                  label: opts?.label ?? display,
+                  kind: opts?.kind ?? 'video',
+                },
+              ],
+            },
+          };
+        }),
+      updateH3RefMod: (id, patch) =>
+        set((s) => ({
+          h3: {
+            ...s.h3,
+            refMods: (s.h3.refMods ?? []).map((m) => (m.id === id ? { ...m, ...patch } : m)),
+          },
+        })),
+      toggleH3RefMod: (id) =>
+        set((s) => ({
+          h3: {
+            ...s.h3,
+            refMods: (s.h3.refMods ?? []).map((m) => (m.id === id ? { ...m, enabled: !m.enabled } : m)),
+          },
+        })),
+      removeH3RefMod: (id) =>
+        set((s) => ({
+          h3: {
+            ...s.h3,
+            refMods: (s.h3.refMods ?? []).filter((m) => m.id !== id),
+          },
+        })),
+      reorderH3RefMods: (from, to) =>
+        set((s) => {
+          const list = [...(s.h3.refMods ?? [])];
+          const [moved] = list.splice(from, 1);
+          if (!moved) return {};
+          list.splice(to, 0, moved);
+          return { h3: { ...s.h3, refMods: list } };
+        }),
+      clearH3RefMods: () => set((s) => ({ h3: { ...s.h3, refMods: [] } })),
       updateImg2Img: (patch) => set((s) => ({ img2img: { ...s.img2img, ...patch } })),
       setMegapixels: (megapixels) => set({ megapixels }),
       updateDenoise: (patch) => set(patch),
@@ -237,7 +307,7 @@ export const useStudio = create<StudioState>()(
       saveUserPreset: (label) =>
         set((s) => {
           const { seed: _seed, seedMode: _mode, width: _w, height: _h, batch: _b, ...sampling } = s.sampling[s.profile];
-          const { references: _refs, ...h3WithoutRefs } = s.h3;
+          const { references: _refs, refMods: _mods, ...h3WithoutRefs } = s.h3;
           const preset: Preset = {
             id: `user-${uid()}`,
             profile: s.profile,
@@ -283,7 +353,12 @@ export const useStudio = create<StudioState>()(
                 },
                 // merged: entries made before an engine (or a field) existed don't carry its settings
                 krea2: { ...s.krea2, ...r.request.krea2 },
-                h3: { ...s.h3, ...r.request.h3, references: r.request.h3?.references ?? [] },
+                h3: {
+                  ...s.h3,
+                  ...r.request.h3,
+                  references: r.request.h3?.references ?? [],
+                  refMods: r.request.h3?.refMods ?? [],
+                },
                 ...(r.request.profile === 'krea2'
                   ? { img2img: i2i ? { ...i2i, enabled: false, autoCaption: true } : { ...s.img2img, enabled: false, autoCaption: true } }
                   : {}),
@@ -315,6 +390,7 @@ export const useStudio = create<StudioState>()(
               unet: pick(s.h3.unet, unets, (x) => /^h3[\\/].*image/i.test(x)),
               textEncoder: pick(s.h3.textEncoder, clips, (x) => /qwen3vl_32b_minimax_h3/i.test(x)),
               vae: pick(s.h3.vae, vaes, (x) => /h3.?image.*vae/i.test(x)),
+              videoVae: pick(s.h3.videoVae ?? DEFAULT_MODELS.h3.videoVae, vaes, (x) => /minimax_h3_video_vae/i.test(x)),
               srModel: pick(s.h3.srModel ?? H3_KANDINSKY_DEFAULT.srModel, srModels, (x) => /int8_convrot|kandinsky_image_sr/i.test(x)),
               srVae: pick(s.h3.srVae ?? H3_KANDINSKY_DEFAULT.srVae, vaes, (x) => /^ae\.safetensors$/i.test(x)),
             },
@@ -341,8 +417,8 @@ export const useStudio = create<StudioState>()(
     }),
     {
       name: 'comfy-studio',
-      // v7 dropped MOSS/Standard, v9 added Kandinsky SR on H3, v10 removed Realism Pro, v11 added H3 multi-reference, v12 made H3 sizes real, v13 forces Denoise auto-caption & stops hidden Generate img2img hijacking
-      version: 13,
+      // v7 dropped MOSS/Standard, v9 added Kandinsky SR on H3, v10 removed Realism Pro, v11 added H3 multi-reference, v12 made H3 sizes real, v13 forces Denoise auto-caption & stops hidden Generate img2img hijacking, v14 added H3 RefMods
+      version: 14,
       migrate: (persisted, from) => {
         const p = persisted as Record<string, any>;
         // v6: 4 MP became the default target size; the old Krea 2 default size moves up with it
@@ -400,6 +476,16 @@ export const useStudio = create<StudioState>()(
         if (from < 13) {
           if (p.img2img) p.img2img = { ...p.img2img, enabled: false, autoCaption: true };
         }
+        if (from < 14) {
+          p.h3 = {
+            ...H3_DEFAULT,
+            ...p.h3,
+            refMods: Array.isArray(p.h3?.refMods) ? p.h3.refMods : [],
+            refModRetention: typeof p.h3?.refModRetention === 'number' ? p.h3.refModRetention : 1.0,
+            refModBindTags: Boolean(p.h3?.refModBindTags),
+            videoVae: p.h3?.videoVae || DEFAULT_MODELS.h3.videoVae,
+          };
+        }
         return p as StudioState;
       },
       storage: browserStorage,
@@ -423,7 +509,7 @@ export interface JobState {
   stepMs?: number;
   lastStepAt?: number;
   error?: string;
-  kind: 'generate' | 'upscale' | 'interrogate' | 'modify' | 'expand';
+  kind: 'generate' | 'upscale' | 'interrogate' | 'modify' | 'expand' | 'refmod';
   /** Engine / pipeline badge (e.g. K2-TURBO, H3-REF-SR, K2-I2I, KANDINSKY-SR) for instant visual identity while running. */
   badge?: string;
   profile?: ProfileId;

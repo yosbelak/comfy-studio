@@ -1,6 +1,6 @@
 import * as Popover from '@radix-ui/react-popover';
 import * as RTooltip from '@radix-ui/react-tooltip';
-import { Cpu, Image as ImageIcon, LayoutGrid, PenLine, RefreshCw, ScanText, Settings2, SlidersHorizontal, Sparkles, Trash, Wand2, X } from 'lucide-react';
+import { Cpu, Image as ImageIcon, Layers, LayoutGrid, PenLine, RefreshCw, ScanText, Settings2, SlidersHorizontal, Sparkles, Trash, Wand2, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import {
@@ -26,6 +26,7 @@ import { Gallery } from './Gallery';
 import { useEscape, useIsMobile, useMediaQuery } from './hooks';
 import { InterrogatePanel } from './InterrogatePanel';
 import { PreferencesPanel } from './PreferencesPanel';
+import { RefModsPanel } from './RefModsPanel';
 import { EnginePills, EngineSettings } from './LeftSidebar';
 import { Button, IconButton, Tip } from './ui/primitives';
 
@@ -61,22 +62,24 @@ export default function Studio() {
 
 const TOOLS: { id: Tool; label: string; icon: typeof Cpu }[] = [
   { id: 'settings', label: 'Settings', icon: SlidersHorizontal },
+  { id: 'refmods', label: 'RefMods', icon: Layers },
   { id: 'expand', label: 'Expand', icon: Sparkles },
   { id: 'interrogate', label: 'Interrogate', icon: ScanText },
   { id: 'denoise', label: 'Denoise', icon: Wand2 },
 ];
 
 /** Everything the settings drawer holds, ordered from simple (Presets, Size) to advanced (Models & Sampling). */
-function SettingsContent() {
-  return <EngineSettings />;
+function SettingsContent({ onOpenRefMods }: { onOpenRefMods: () => void }) {
+  return <EngineSettings onOpenRefMods={onOpenRefMods} />;
 }
 
-function ToolContent({ tool, onLibrary, onGenerate }: { tool: Tool; onLibrary: () => void; onGenerate: () => void }) {
+function ToolContent({ tool, onLibrary, onGenerate, onOpenRefMods }: { tool: Tool; onLibrary: () => void; onGenerate: () => void; onOpenRefMods: () => void }) {
+  if (tool === 'refmods') return <RefModsPanel />;
   if (tool === 'interrogate') return <InterrogatePanel onUse={() => {}} onGenerate={onGenerate} />;
-  if (tool === 'expand') return <ExpandPanel onUse={() => {}} onGenerate={onGenerate} />;
+  if (tool === 'expand') return <ExpandPanel onUse={() => {}} onGenerate={onGenerate} onOpenRefMods={onOpenRefMods} />;
   if (tool === 'preferences') return <PreferencesPanel />;
   if (tool === 'denoise') return <DenoisePanel onLibrary={onLibrary} />;
-  return <SettingsContent />;
+  return <SettingsContent onOpenRefMods={onOpenRefMods} />;
 }
 
 /** Height of an element, kept current (the composer grows with the negative prompt, the action pill comes and goes). */
@@ -180,7 +183,7 @@ function DesktopShell({
               </IconButton>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              <ToolContent tool={current.id} onLibrary={openLibrary} onGenerate={() => setView('canvas')} />
+              <ToolContent tool={current.id} onLibrary={openLibrary} onGenerate={() => setView('canvas')} onOpenRefMods={() => openTool('refmods')} />
             </div>
           </aside>
         )}
@@ -203,13 +206,14 @@ function DesktopShell({
   );
 }
 
-type MobileView = 'create' | 'settings' | 'denoise' | 'interrogate' | 'expand' | 'gallery';
+type MobileView = 'create' | 'settings' | 'refmods' | 'denoise' | 'interrogate' | 'expand' | 'gallery';
 
 const MOBILE_TABS: { id: MobileView; label: string; icon: typeof Cpu }[] = [
   { id: 'create', label: 'Create', icon: PenLine },
   { id: 'settings', label: 'Settings', icon: SlidersHorizontal },
+  { id: 'refmods', label: 'RefMods', icon: Layers },
   { id: 'expand', label: 'Expand', icon: Sparkles },
-  { id: 'interrogate', label: 'Interrogate', icon: ScanText },
+  { id: 'interrogate', label: 'Caption', icon: ScanText },
   { id: 'denoise', label: 'Denoise', icon: Wand2 },
   { id: 'gallery', label: 'Library', icon: LayoutGrid },
 ];
@@ -233,18 +237,19 @@ function MobileViews() {
             <div className="border-b border-ink-800 p-3">
               <EnginePills className="grid w-full grid-cols-2" />
             </div>
-            <SettingsContent />
-            {/* phones: Preferences sits under Settings instead of a 7th bottom tab */}
+            <SettingsContent onOpenRefMods={() => setView('refmods')} />
+            {/* phones: Preferences sits under Settings instead of another bottom tab */}
             <PreferencesPanel />
           </>
         )}
+        {view === 'refmods' && <RefModsPanel />}
         {view === 'denoise' && <DenoisePanel onLibrary={() => (useRuntime.getState().set({ librarySelect: true }), setView('gallery'))} />}
         {view === 'interrogate' && <InterrogatePanel onUse={() => setView('create')} onGenerate={() => setView('create')} />}
-        {view === 'expand' && <ExpandPanel onUse={() => setView('create')} onGenerate={() => setView('create')} />}
+        {view === 'expand' && <ExpandPanel onUse={() => setView('create')} onGenerate={() => setView('create')} onOpenRefMods={() => setView('refmods')} />}
         {view === 'gallery' && <Gallery onOpen={() => setView('create')} onDenoise={() => setView('denoise')} />}
       </div>
       {view === 'create' && <Composer onTool={(t) => setView(t === 'preferences' ? 'settings' : t)} />}
-      <nav aria-label="Sections" className="grid shrink-0 grid-cols-6 border-t border-ink-800 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
+      <nav aria-label="Sections" className="grid shrink-0 grid-cols-7 border-t border-ink-800 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
         {MOBILE_TABS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}

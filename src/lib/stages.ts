@@ -74,6 +74,20 @@ export function describeNode(id: string, n: ApiNode | undefined): string {
         return `Loading ${file(i.model)}`;
       case 'KandinskyImageSRUpscale':
         return `Upscaling ${i.scale} (creativity ${i.creativity})`;
+      case 'MiniMaxH3RefModsLoader': {
+        const names = [1, 2, 3, 4, 5, 6, 7, 8]
+          .map((idx) => String(i[`mod_${idx}`] ?? ''))
+          .filter((x) => x && x !== '(none)');
+        return names.length ? `Loading RefMods (${names.join(', ')})` : 'Loading RefMods';
+      }
+      case 'MiniMaxH3RefModApply':
+        return `Applying RefMods (retention ${i.retention ?? 1})`;
+      case 'MiniMaxH3RefModTextEncode':
+        return 'Encoding prompt with labelled RefMods';
+      case 'MiniMaxH3RefModFolderLoader':
+        return `Loading dataset folder (${i.max_items ?? 24} max)`;
+      case 'MiniMaxH3RefModExtract':
+        return `Creating RefMod ${i.name ?? ''} (${i.ref_resolution ?? 448}px)`;
       case 'ImageScaleToTotalPixels':
         return id === 'sr_pre' ? `Pre-scaling input to ${i.megapixels} MP` : `Downsizing to ${i.megapixels} MP`;
       default:

@@ -14,7 +14,7 @@ import { describeNode, stageTimings } from '@/lib/stages';
 import { dimsForAspect } from '@/lib/text';
 import { newId } from '@/lib/browser';
 
-export type TextJobKind = 'interrogate' | 'modify' | 'expand';
+export type TextJobKind = 'interrogate' | 'modify' | 'expand' | 'refmod';
 
 export interface TextJobCallbacks {
   onStart?: () => void;

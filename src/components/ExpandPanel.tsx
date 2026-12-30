@@ -1,8 +1,8 @@
-import { ArrowDownToLine, Copy, Play, Sparkles } from 'lucide-react';
+import { ArrowDownToLine, Copy, Layers, Play, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { copyText } from '@/lib/browser';
 import { cn } from '@/lib/cn';
-import { activeH3References } from '@/lib/pipelines';
+import { activeH3References, activeH3RefMods, refModTagsFor } from '@/lib/pipelines';
 import {
   BREAK_WORDS,
   cancelExpandJob,
@@ -20,10 +20,12 @@ import {
 } from '@/services/expand';
 import { generate } from '@/services/generation';
 import { captionerLabel, interrogatorOptions, isLmStudioModel, pickCaptioner, refreshQwen38Status, useInterrogate } from '@/services/interrogate';
+import { useRefModLibrary } from '@/services/refmods';
 import { useRuntime, useStudio } from '@/store/studio';
 import { H3ReferencesManager } from './H3References';
 import { PROFILE_META, useCombo } from './hooks';
 import { ModelRadios, WorkQueueList } from './InterrogatePanel';
+import { insertRefModTag, RefModThumb } from './RefModsPanel';
 import { Button, FieldLabel, Section, Segmented, Toggle } from './ui/primitives';
 
 const MODE_LABELS: Record<ResolvedExpandMode, string> = {
@@ -41,13 +43,20 @@ type H3SkillChoice = 'auto' | 'h3-t2i' | 'h3-ref';
  * - Pre-fills `seed` from the current Composer prompt whenever opened (without overwriting manual seed edits).
  * - Supports "Auto-generate when done" PLUS one-click "Use & Generate" once expansion finishes.
  */
-export function ExpandPanel({ onUse, onGenerate }: { onUse: () => void; onGenerate?: () => void }) {
+export function ExpandPanel({ onUse, onGenerate, onOpenRefMods }: { onUse: () => void; onGenerate?: () => void; onOpenRefMods?: () => void }) {
   const { seed, lastSyncedPrompt, result, mode, autoGenerate, status, error, startedAt, queue, activeJobId } = useExpand();
   const profile = useStudio((s) => s.profile);
   const engineShort = PROFILE_META[profile].short;
   const h3Refs = useStudio((s) => s.h3.references ?? []);
+  const h3RefMods = useStudio((s) => s.h3.refMods ?? []);
+  const refModBindTags = useStudio((s) => Boolean(s.h3.refModBindTags));
+  const updateH3 = useStudio((s) => s.updateH3);
+  const datasetsDir = useRefModLibrary((s) => s.datasetsDir);
   const activeRefs = useMemo(() => activeH3References(h3Refs), [h3Refs]);
-  const resolved = resolveExpandMode(mode, profile, activeRefs.length);
+  const activeMods = useMemo(() => activeH3RefMods(h3RefMods), [h3RefMods]);
+  const modsUsingTags = activeMods.length > 0 && refModBindTags && activeRefs.length === 0;
+  const modTags = useMemo(() => refModTagsFor(h3RefMods, activeRefs.length), [h3RefMods, activeRefs.length]);
+  const resolved = resolveExpandMode(mode, profile, activeRefs.length, activeMods.length, modsUsingTags);
   const h3Choice: H3SkillChoice = mode === 'h3-t2i' || mode === 'h3-ref' ? mode : 'auto';
 
   const captioner = useInterrogate((s) => s.captioner);
@@ -140,19 +149,65 @@ export function ExpandPanel({ onUse, onGenerate }: { onUse: () => void; onGenera
           <div className="space-y-2.5 rounded-xl border border-h3/25 bg-h3/[0.05] p-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="font-mono text-[11px] font-medium text-h3">
-                References {activeRefs.length > 0 ? `(${activeRefs.length} active → H3 Ref)` : '(none → H3 T2I)'}
+                {activeMods.length > 0 && activeRefs.length === 0
+                  ? modsUsingTags
+                    ? `RefMods (${activeMods.length} · <Video N>)`
+                    : `RefMods (${activeMods.length} · Direct Apply)`
+                  : activeRefs.length > 0
+                    ? `References (${activeRefs.length} active → H3 Ref)`
+                    : 'References (none → H3 T2I)'}
               </span>
               <Segmented<H3SkillChoice>
                 size="sm"
                 value={h3Choice}
                 onChange={(m) => useExpand.setState({ mode: m as ExpandMode })}
                 options={[
-                  { value: 'auto', label: 'Auto', title: 'Automatically uses H3 Ref when references are active, otherwise H3 T2I' },
+                  { value: 'auto', label: 'Auto', title: 'Automatically uses H3 Ref when references or tagged RefMods are active, otherwise H3 T2I' },
                   { value: 'h3-t2i', label: 'T2I', title: 'Force H3 Text-to-Image skill' },
-                  { value: 'h3-ref', label: 'Ref', title: 'Force H3 Multi-Reference (<Picture N> -> <Subject N>) skill' },
+                  { value: 'h3-ref', label: 'Ref', title: 'Force H3 Multi-Reference (<Picture N> / <Video N> -> <Subject N>) skill' },
                 ]}
               />
             </div>
+
+            {activeMods.length > 0 && (
+              <div className="space-y-1.5 rounded-lg border border-h3/25 bg-ink-950/70 p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-medium text-h3">
+                    <Layers className="size-3" /> Active RefMods ({activeMods.length})
+                  </span>
+                  {onOpenRefMods && (
+                    <button type="button" onClick={onOpenRefMods} className="text-[10.5px] text-ink-400 hover:text-h3">
+                      Manage…
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {activeMods.map((mod) => {
+                    const display = mod.label?.trim() || mod.name.split('/').pop() || mod.name;
+                    const tag = modsUsingTags ? modTags.get(mod.id) : undefined;
+                    return (
+                      <div key={mod.id} className="flex items-center gap-1.5 rounded-full border border-h3/35 bg-h3/10 py-0.5 pl-0.5 pr-2 text-[11px]">
+                        <RefModThumb name={mod.name} source="refmod" datasetsDir={datasetsDir} size={64} className="size-5 rounded-full" />
+                        {tag && (
+                          <button type="button" onClick={() => insertRefModTag(tag)} className="font-mono text-[10px] font-semibold text-h3 hover:underline">
+                            {tag}
+                          </button>
+                        )}
+                        <span className="max-w-24 truncate text-ink-100">{display}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                {activeRefs.length === 0 && (
+                  <Toggle
+                    checked={refModBindTags}
+                    onChange={(v) => updateH3({ refModBindTags: v })}
+                    label="Bind <Video N> tags (best for 2+ characters)"
+                  />
+                )}
+              </div>
+            )}
+
             <H3ReferencesManager compact />
           </div>
         )}
