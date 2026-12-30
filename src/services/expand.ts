@@ -11,9 +11,8 @@ import { persist } from 'zustand/middleware';
 import type { ApiPrompt, H3ReferenceSlot, ProfileId } from '@/types/comfy';
 import { newId } from '@/lib/browser';
 import { activeH3References } from '@/lib/pipelines';
-import { browserStorage, useStudio } from '@/store/studio';
+import { browserStorage, onHistoryPromptSync, useRuntime, useStudio } from '@/store/studio';
 import { cancelJob, generate } from './generation';
-import { useRuntime } from '@/store/studio';
 import {
   buildLmStudioChatPrompt,
   type Captioner,
@@ -194,6 +193,8 @@ export const useExpand = create<ExpandState>()(
     },
   ),
 );
+
+onHistoryPromptSync((prompt) => useExpand.setState({ seed: prompt, lastSyncedPrompt: prompt }));
 
 const MAX_EXPAND_HISTORY = 24;
 

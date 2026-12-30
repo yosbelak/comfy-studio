@@ -506,3 +506,28 @@ export const useRuntime = create<RuntimeState>()((set) => ({
     }),
   notify: (kind, text) => set({ toast: { kind, text, at: Date.now() } }),
 }));
+
+const promptSyncListeners = new Set<(prompt: string) => void>();
+export const onHistoryPromptSync = (fn: (prompt: string) => void) => {
+  promptSyncListeners.add(fn);
+  return () => {
+    promptSyncListeners.delete(fn);
+  };
+};
+
+/** Best available prompt text for a history entry (positive prompt, or Denoise's visual caption). */
+export const resultPrompt = (r: GenerationResult): string =>
+  r.request.positive.trim() || r.request.img2img?.caption?.trim() || '';
+
+/**
+ * Explicit user selection of a history image (history strip click, arrow-key step, or Library open):
+ * focuses the image on the canvas and updates the Composer positive prompt (plus Expand's seed) without touching engine/LoRA/sampling settings.
+ */
+export function selectHistoryResult(r: GenerationResult): void {
+  useRuntime.getState().set({ selectedId: r.id, followLive: false });
+  const prompt = resultPrompt(r);
+  if (prompt) {
+    useStudio.getState().setPrompt('positive', prompt);
+    promptSyncListeners.forEach((fn) => fn(prompt));
+  }
+}

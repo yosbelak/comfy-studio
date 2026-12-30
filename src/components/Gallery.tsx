@@ -2,7 +2,7 @@ import { Check, Clock, Heart, ImageIcon, Trash2, Wand2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { fmtDuration } from '@/lib/text';
-import { useRuntime, useStudio } from '@/store/studio';
+import { selectHistoryResult, useRuntime, useStudio } from '@/store/studio';
 import { denoisePictures } from './DenoisePanel';
 import { badgeColor, useEscape } from './hooks';
 import { Thumb } from './Thumb';
@@ -111,7 +111,7 @@ export function Gallery({ onOpen, onDenoise, inset }: { onOpen: () => void; onDe
                 <div key={h.id} className="group relative">
                   <button
                     onClick={(e) =>
-                      selecting ? toggle(h.id) : e.altKey ? set({ compareId: h.id === compareId ? null : h.id }) : (set({ selectedId: h.id, followLive: false }), onOpen())
+                      selecting ? toggle(h.id) : e.altKey ? set({ compareId: h.id === compareId ? null : h.id }) : (selectHistoryResult(h), onOpen())
                     }
                     aria-pressed={selecting ? on : undefined}
                     title={(h.request.positive || h.request.img2img?.caption || '').slice(0, 200)}

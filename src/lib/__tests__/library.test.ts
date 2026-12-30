@@ -5,7 +5,8 @@ import { buildPrompt } from '@/lib/pipelines';
 
 // saved by v1.2.1: an H3 size its node cannot render
 disk.set('comfy-studio', JSON.stringify({ version: 11, state: { sampling: { krea2: { width: 1328, height: 2864 }, h3: { width: 1328, height: 2864 } } } }));
-const { useRuntime, useStudio } = await import('@/store/studio');
+const { selectHistoryResult, useRuntime, useStudio } = await import('@/store/studio');
+const { useExpand } = await import('@/services/expand');
 const st = useStudio.getState;
 const migrated = st().sampling;
 
@@ -72,6 +73,39 @@ describe('Reuse settings', () => {
   it('keeps image-to-image off for normal Generate even if persisted state had enabled: true', () => {
     useStudio.setState({ img2img: { enabled: true, image: source, denoise: 0.35, autoCaption: true, caption: 'a fox' } });
     expect(st().buildRequest().img2img).toBeUndefined();
+  });
+
+  it('selecting a history image updates positive prompt and Expand seed (falling back to Denoise caption) without touching engine or overwriting on empty prompt', () => {
+    st().setProfile('h3');
+    st().setPrompt('negative', 'keep this negative');
+
+    // 1. Standard history entry
+    const r1 = result('h1', { request: { ...st().buildRequest(), profile: 'krea2', positive: 'a neon alley in Tokyo' } });
+    selectHistoryResult(r1);
+    expect(useRuntime.getState()).toMatchObject({ selectedId: 'h1', followLive: false });
+    expect(st().positive).toBe('a neon alley in Tokyo');
+    expect(useExpand.getState().seed).toBe('a neon alley in Tokyo');
+    // Engine & negative prompt stay untouched
+    expect(st().profile).toBe('h3');
+    expect(st().negative).toBe('keep this negative');
+
+    // 2. Denoise history entry (positive is '', caption is in img2img.caption)
+    const rDenoise = result('h2', {
+      request: {
+        ...st().buildRequest('denoise'),
+        positive: '',
+        img2img: { enabled: false, image: source, denoise: 0.4, autoCaption: true, caption: 'a red fox in winter snow' },
+      },
+    });
+    selectHistoryResult(rDenoise);
+    expect(st().positive).toBe('a red fox in winter snow');
+    expect(useExpand.getState().seed).toBe('a red fox in winter snow');
+
+    // 3. Empty/untitled history entry does not wipe an existing Composer prompt
+    const rEmpty = result('h3', { request: { ...st().buildRequest(), positive: '   ', img2img: undefined } });
+    selectHistoryResult(rEmpty);
+    expect(useRuntime.getState().selectedId).toBe('h3');
+    expect(st().positive).toBe('a red fox in winter snow');
   });
 });
 

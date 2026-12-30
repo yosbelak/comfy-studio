@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { fmtDuration } from '@/lib/text';
 import { Thumb } from './Thumb';
-import { useRuntime, useStudio } from '@/store/studio';
+import { selectHistoryResult, useRuntime, useStudio } from '@/store/studio';
 import type { GenerationResult } from '@/types/comfy';
 import { badgeColor } from './hooks';
 import { IconButton } from './ui/primitives';
@@ -133,7 +133,7 @@ export function Filmstrip({ layout = 'row' }: { layout?: 'row' | 'column' }) {
       e.preventDefault();
       const i = history.findIndex((h) => h.id === current);
       const next = history[i + step];
-      if (next) set({ selectedId: next.id, followLive: false });
+      if (next) selectHistoryResult(next);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -184,7 +184,7 @@ export function Filmstrip({ layout = 'row' }: { layout?: 'row' | 'column' }) {
               <RTooltip.Root delayDuration={250}>
               <RTooltip.Trigger asChild>
               <button
-                onClick={(e) => (e.altKey ? set({ compareId: h.id === compareId ? null : h.id }) : set({ selectedId: h.id, followLive: false }))}
+                onClick={(e) => (e.altKey ? set({ compareId: h.id === compareId ? null : h.id }) : selectHistoryResult(h))}
                 className={cn(
                   'relative block overflow-hidden border-2 bg-ink-850 transition-colors focus-visible:outline-2 focus-visible:outline-accent',
                   column ? 'w-full rounded-xl' : 'h-full rounded-md',
