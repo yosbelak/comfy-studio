@@ -27,3 +27,11 @@ if (process.platform === 'win32') {
   execFileSync('zip', ['-qr', zipName, 'ComfyUI-Studio'], { cwd: releaseDir, stdio: 'inherit' });
 }
 console.log(`Packaged ${path.relative(root, zip)}`);
+
+// Mirror into sibling ../ComfyUI/custom_nodes/ComfyUI-Studio when present (preserving Syncthing .stfolder / .stignore)
+const localNode = path.resolve(root, '..', 'ComfyUI', 'custom_nodes', 'ComfyUI-Studio');
+if (existsSync(localNode)) {
+  rmSync(path.join(localNode, 'dist'), { recursive: true, force: true });
+  cpSync(out, localNode, { recursive: true });
+  console.log(`Synced build to ${localNode}`);
+}
