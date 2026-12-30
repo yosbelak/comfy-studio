@@ -47,22 +47,38 @@ export function insertRefModTag(tag: string): void {
   useRuntime.getState().notify('info', `Inserted ${tag}`);
 }
 
-/** Add a RefMod to H3 and automatically switch the active engine to H3 Image. */
-export function useRefModInH3(item: Pick<RefModLibraryItem, 'name' | 'kind'>): void {
+/**
+ * Select a RefMod for H3 Image (and auto-switch engine to H3).
+ * Defaults to single-select (replaces the active RefMod so only 1 is active; clicking the sole active card deselects it).
+ * Pass `{ stack: true }` (corner `+` button, Stack mode, or Ctrl/Shift+click) to add/toggle alongside other RefMods.
+ */
+export function useRefModInH3(item: Pick<RefModLibraryItem, 'name' | 'kind'>, opts?: { stack?: boolean }): void {
   const st = useStudio.getState();
-  const existing = (st.h3.refMods ?? []).find((m) => m.name === item.name);
-  if (existing) {
-    st.removeH3RefMod(existing.id);
-    return;
-  }
-  if ((st.h3.refMods ?? []).length >= 8) {
-    useRuntime.getState().notify('error', 'Maximum of 8 RefMods in the stack.');
-    return;
-  }
-  st.addH3RefMod(item.name, { kind: item.kind });
-  if (st.profile !== 'h3') st.setProfile('h3');
   const label = item.name.split('/').pop() ?? item.name;
-  useRuntime.getState().notify('info', `Added RefMod "${label}" to H3 Image`);
+  if (opts?.stack) {
+    const existing = (st.h3.refMods ?? []).find((m) => m.name === item.name);
+    if (existing) {
+      st.removeH3RefMod(existing.id);
+      return;
+    }
+    if ((st.h3.refMods ?? []).length >= 8) {
+      useRuntime.getState().notify('error', 'Maximum of 8 RefMods in the stack.');
+      return;
+    }
+    st.addH3RefMod(item.name, { kind: item.kind });
+    if (st.profile !== 'h3') st.setProfile('h3');
+    const total = (useStudio.getState().h3.refMods ?? []).length;
+    useRuntime.getState().notify('info', total > 1 ? `Stacked "${label}" (${total} active)` : `Selected RefMod "${label}" for H3 Image`);
+    return;
+  }
+
+  const before = st.h3.refMods ?? [];
+  const wasSole = before.length === 1 && before[0].name === item.name;
+  st.selectH3RefMod(item.name, { kind: item.kind });
+  if (!wasSole) {
+    if (st.profile !== 'h3') st.setProfile('h3');
+    useRuntime.getState().notify('info', `Selected RefMod "${label}" for H3 Image`);
+  }
 }
 
 function fmtTokens(tokens: number): string {
@@ -100,10 +116,11 @@ export function RefModThumb({
     <img
       src={src}
       alt={display}
+      draggable={false}
       loading="lazy"
       decoding="async"
       onError={() => setFailed(true)}
-      className={cn('bg-ink-950 object-cover object-top', className)}
+      className={cn('select-none bg-ink-950 object-cover object-top', className)}
     />
   );
 }
@@ -397,6 +414,7 @@ export function RefModsPanel() {
   const lib = useRefModLibrary();
 
   const [tab, setTab] = useState<'library' | 'create'>('library');
+  const [multiStack, setMultiStack] = useState(false);
   const [query, setQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
 
@@ -473,31 +491,47 @@ export function RefModsPanel() {
             </div>
           )}
 
-          {/* Search + Refresh */}
-          <div className="flex items-center gap-1.5">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-500" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={`Search ${lib.refmods.length || ''} RefMods…`}
-                aria-label="Search RefMods"
-                className="h-8 w-full rounded-lg border border-ink-700 bg-ink-950 pl-8 pr-7 text-[12px] text-ink-100 outline-none placeholder:text-ink-500 focus:border-h3/60"
-              />
-              {query && (
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  onClick={() => setQuery('')}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-500 hover:text-ink-200"
-                >
-                  <X className="size-3.5" />
-                </button>
-              )}
+          {/* Search + Single/Stack mode + Refresh */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-1.5">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-500" />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={`Search ${lib.refmods.length || ''} RefMods…`}
+                  aria-label="Search RefMods"
+                  className="h-8 w-full rounded-lg border border-ink-700 bg-ink-950 pl-8 pr-7 text-[12px] text-ink-100 outline-none placeholder:text-ink-500 focus:border-h3/60"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => setQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-500 hover:text-ink-200"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                )}
+              </div>
+              <IconButton label="Refresh RefMods list" onClick={() => void doRefresh()} disabled={refreshing || offline}>
+                <RefreshCw className={cn('size-3.5', (refreshing || lib.loading) && 'animate-spin')} />
+              </IconButton>
             </div>
-            <IconButton label="Refresh RefMods list" onClick={() => void doRefresh()} disabled={refreshing || offline}>
-              <RefreshCw className={cn('size-3.5', (refreshing || lib.loading) && 'animate-spin')} />
-            </IconButton>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10.5px] text-ink-500">
+                {multiStack ? 'Click cards to stack multiple' : 'Click switches 1 · + stacks'}
+              </span>
+              <Segmented<'single' | 'stack'>
+                size="sm"
+                value={multiStack ? 'stack' : 'single'}
+                onChange={(v) => setMultiStack(v === 'stack')}
+                options={[
+                  { value: 'single', label: 'Single' },
+                  { value: 'stack', label: 'Stack' },
+                ]}
+              />
+            </div>
           </div>
 
           {!lib.studioRoutesAvailable && lib.refmods.length > 0 && (
@@ -516,44 +550,55 @@ export function RefModsPanel() {
                 const isOn = activeNames.has(item.name);
                 const display = item.name.split('/').pop() ?? item.name;
                 return (
-                  <button
+                  <div
                     key={item.name}
-                    type="button"
-                    aria-pressed={isOn}
-                    onClick={() => useRefModInH3(item)}
-                    title={`${item.name}${item.tokens ? ` · ${item.tokens.toLocaleString()} tokens` : ''}${item.pool ? ` · ${item.pool}` : ''}`}
                     className={cn(
-                      'group relative flex flex-col overflow-hidden rounded-xl border text-left transition-all focus-visible:outline-2 focus-visible:outline-accent',
+                      'group relative overflow-hidden rounded-xl border transition-all',
                       isOn
                         ? 'border-h3 bg-h3/12 ring-1 ring-h3/40'
                         : 'border-white/[0.08] bg-ink-950/70 hover:border-h3/45 hover:bg-ink-900/90',
                     )}
                   >
-                    <div className="relative aspect-[4/5] w-full overflow-hidden bg-ink-950">
-                      <RefModThumb name={item.name} source="refmod" datasetsDir={lib.datasetsDir} size={280} className="size-full transition-transform duration-200 group-hover:scale-[1.03]" />
-                      <span
-                        className={cn(
-                          'absolute right-1.5 top-1.5 flex size-6 items-center justify-center rounded-full border text-xs transition-colors',
-                          isOn
-                            ? 'border-h3 bg-h3 text-ink-950'
-                            : 'border-white/25 bg-black/65 text-white/80 opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100',
+                    <button
+                      type="button"
+                      aria-pressed={isOn}
+                      onClick={(e) => useRefModInH3(item, { stack: multiStack || e.ctrlKey || e.metaKey || e.shiftKey })}
+                      title={`${item.name}${item.tokens ? ` · ${item.tokens.toLocaleString()} tokens` : ''}${item.pool ? ` · ${item.pool}` : ''}`}
+                      className="flex w-full flex-col text-left focus-visible:outline-2 focus-visible:outline-accent"
+                    >
+                      <div className="relative aspect-[4/5] w-full overflow-hidden bg-ink-950">
+                        <RefModThumb name={item.name} source="refmod" datasetsDir={lib.datasetsDir} size={280} className="size-full transition-transform duration-200 group-hover:scale-[1.03]" />
+                        {item.tokens > 0 && (
+                          <span className="absolute bottom-1.5 left-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[9.5px] text-ink-200">
+                            {fmtTokens(item.tokens)}
+                            {item.frames > 0 ? ` · ${item.frames}f` : ''}
+                          </span>
                         )}
-                      >
-                        {isOn ? <Check className="size-3.5 stroke-[2.5]" /> : <Plus className="size-3.5" />}
-                      </span>
-                      {item.tokens > 0 && (
-                        <span className="absolute bottom-1.5 left-1.5 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[9.5px] text-ink-200">
-                          {fmtTokens(item.tokens)}
-                          {item.frames > 0 ? ` · ${item.frames}f` : ''}
+                      </div>
+                      <div className="px-2 py-1.5">
+                        <span className={cn('block truncate text-[11.5px] font-medium', isOn ? 'text-h3' : 'text-ink-100')}>
+                          {display}
                         </span>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={isOn ? `Remove ${display} from active RefMods` : `Add ${display} to RefMod stack`}
+                      title={isOn ? 'Remove from active RefMods' : activeSlots.length > 0 ? 'Add to stack (keep current)' : 'Select RefMod'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        useRefModInH3(item, { stack: true });
+                      }}
+                      className={cn(
+                        'absolute right-1.5 top-1.5 flex size-6 items-center justify-center rounded-full border text-xs transition-colors focus-visible:outline-2 focus-visible:outline-accent',
+                        isOn
+                          ? 'border-h3 bg-h3 text-ink-950 hover:brightness-110'
+                          : 'border-white/25 bg-black/70 text-white/85 opacity-0 hover:border-h3 hover:bg-h3 hover:text-ink-950 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100',
                       )}
-                    </div>
-                    <div className="px-2 py-1.5">
-                      <span className={cn('block truncate text-[11.5px] font-medium', isOn ? 'text-h3' : 'text-ink-100')}>
-                        {display}
-                      </span>
-                    </div>
-                  </button>
+                    >
+                      {isOn ? <Check className="size-3.5 stroke-[2.5]" /> : <Plus className="size-3.5" />}
+                    </button>
+                  </div>
                 );
               })}
             </div>

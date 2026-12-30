@@ -25,6 +25,7 @@ vi.hoisted(() => {
 });
 
 const { useStudio } = await import('@/store/studio');
+const { useRefModInH3 } = await import('@/components/RefModsPanel');
 
 const modA: H3RefModSlot = {
   id: 'm1',
@@ -371,5 +372,32 @@ describe('H3 RefMods pipeline, state, creation, and Expand sync', () => {
     // Krea 2 always stays krea2 regardless of active RefMods
     expect(resolveExpandMode('auto', 'krea2', 0, 2, true)).toBe('krea2');
     expect(resolveExpandMode('h3-ref', 'krea2', 0, 2, true)).toBe('krea2');
+  });
+
+  it('defaults RefMods selection to a single active RefMod while allowing explicit stacking', () => {
+    const st = useStudio.getState();
+    st.clearH3RefMods();
+    st.setProfile('krea2');
+
+    // Picking a RefMod switches to H3 and selects only that 1 RefMod
+    useRefModInH3({ name: 'sylvia', kind: 'video' });
+    expect(useStudio.getState().profile).toBe('h3');
+    expect(useStudio.getState().h3.refMods?.map((m) => m.name)).toEqual(['sylvia']);
+
+    // Picking another RefMod replaces the previous one by default (stays 1 active)
+    useRefModInH3({ name: 'yena', kind: 'video' });
+    expect(useStudio.getState().h3.refMods?.map((m) => m.name)).toEqual(['yena']);
+
+    // Explicit stack adds a second character alongside the current one
+    useRefModInH3({ name: 'sylvia', kind: 'video' }, { stack: true });
+    expect(useStudio.getState().h3.refMods?.map((m) => m.name)).toEqual(['yena', 'sylvia']);
+
+    // Clicking an active item with stack=true removes just that one
+    useRefModInH3({ name: 'yena', kind: 'video' }, { stack: true });
+    expect(useStudio.getState().h3.refMods?.map((m) => m.name)).toEqual(['sylvia']);
+
+    // Clicking the sole active RefMod toggles it off cleanly
+    useRefModInH3({ name: 'sylvia', kind: 'video' });
+    expect(useStudio.getState().h3.refMods).toEqual([]);
   });
 });

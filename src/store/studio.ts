@@ -81,6 +81,7 @@ export interface StudioState {
   reorderH3References: (from: number, to: number) => void;
   clearH3References: () => void;
   addH3RefMod: (name: string, opts?: { label?: string; kind?: H3RefModSlot['kind']; strength?: number; copies?: number }) => void;
+  selectH3RefMod: (name: string, opts?: { label?: string; kind?: H3RefModSlot['kind']; strength?: number; copies?: number }) => void;
   updateH3RefMod: (id: string, patch: Partial<H3RefModSlot>) => void;
   toggleH3RefMod: (id: string) => void;
   removeH3RefMod: (id: string) => void;
@@ -231,6 +232,29 @@ export const useStudio = create<StudioState>()(
               ],
             },
           };
+        }),
+      selectH3RefMod: (name, opts) =>
+        set((s) => {
+          const clean = name.trim();
+          if (!clean) return {};
+          const existing = s.h3.refMods ?? [];
+          if (existing.length === 1 && existing[0].name === clean) {
+            return { h3: { ...s.h3, refMods: [] } };
+          }
+          const prev = existing.find((m) => m.name === clean);
+          const display = clean.split('/').pop() ?? clean;
+          const slot: H3RefModSlot = prev
+            ? { ...prev, enabled: true, kind: opts?.kind ?? prev.kind }
+            : {
+                id: uid(),
+                name: clean,
+                enabled: true,
+                strength: opts?.strength ?? 1.0,
+                copies: opts?.copies ?? 1,
+                label: opts?.label ?? display,
+                kind: opts?.kind ?? 'video',
+              };
+          return { h3: { ...s.h3, refMods: [slot] } };
         }),
       updateH3RefMod: (id, patch) =>
         set((s) => ({

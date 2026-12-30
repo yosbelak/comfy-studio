@@ -74,12 +74,14 @@ export function Canvas({ inset = NO_INSET, actions = true, onDenoise }: { inset?
 
 function Viewport({ src, compareSrc, live, inset }: { src?: string; compareSrc?: string; live?: boolean; inset: Inset }) {
   const box = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   /** the area the image fits into: the stage minus the floating chrome */
   const stage = useRef<HTMLDivElement | null>(null);
   const [nat, setNat] = useState<{ w: number; h: number } | null>(null);
   const [view, setView] = useState<{ z: number; x: number; y: number } | null>(null);
   const [split, setSplit] = useState(0.5);
-  const drag = useRef<{ mode: 'pan' | 'split'; sx: number; sy: number; vx: number; vy: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const drag = useRef<{ mode: 'pan' | 'split'; pointerId: number; sx: number; sy: number; vx: number; vy: number } | null>(null);
 
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   // callback ref: observe the element whenever it mounts (an effect could run before it exists)
@@ -91,9 +93,22 @@ function Viewport({ src, compareSrc, live, inset }: { src?: string; compareSrc?:
     ro.current = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }));
     ro.current.observe(el);
   }, []);
+  const syncNat = useCallback((el: HTMLImageElement | null) => {
+    if (!el || !el.naturalWidth || !el.naturalHeight) return;
+    setNat((prev) =>
+      prev && prev.w === el.naturalWidth && prev.h === el.naturalHeight
+        ? prev
+        : { w: el.naturalWidth, h: el.naturalHeight },
+    );
+  }, []);
+  useEffect(() => {
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) syncNat(el);
+  }, [src, syncNat]);
+
   const pad = size.w < 500 ? 16 : 32;
   const fit = useMemo(() => (nat && size.w ? Math.min((size.w - pad) / nat.w, (size.h - pad) / nat.h, 1) : 1), [nat, size, pad]);
-  // touch: live pointers for pinch, plus the last tap for double-tap
+  // touch-only: live pointers for two-finger pinch (never mix desktop mouse into this map), plus last tap for double-tap
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ dist: number; z: number; mx: number; my: number; x: number; y: number } | null>(null);
   const lastTap = useRef({ t: 0, x: 0, y: 0 });
@@ -101,6 +116,17 @@ function Viewport({ src, compareSrc, live, inset }: { src?: string; compareSrc?:
   const z = view?.z ?? fit;
   const tx = view?.x ?? 0;
   const ty = view?.y ?? 0;
+
+  useEffect(() => {
+    const resetInteraction = () => {
+      pointers.current.clear();
+      pinch.current = null;
+      drag.current = null;
+      setDragging(false);
+    };
+    window.addEventListener('blur', resetInteraction);
+    return () => window.removeEventListener('blur', resetInteraction);
+  }, []);
 
   useEffect(() => {
     const el = box.current;
@@ -132,27 +158,48 @@ function Viewport({ src, compareSrc, live, inset }: { src?: string; compareSrc?:
   };
 
   const onDown = (e: RPointerEvent) => {
-    if (e.button !== 0 && e.button !== 1) return;
-    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    (e.currentTarget as Element).setPointerCapture(e.pointerId);
-    if (pointers.current.size === 2) {
-      drag.current = null;
-      pinch.current = { ...twoFinger(), z, x: tx, y: ty };
-      return;
+    if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1) return;
+    // Prevent native text/image selection & HTML5 image drag ghosts (especially after double-click zoom)
+    e.preventDefault();
+    if (e.detail >= 2) window.getSelection()?.removeAllRanges();
+    try {
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic or already-released pointer */
     }
-    const isSplit = (e.target as HTMLElement).dataset.split === '1';
-    drag.current = { mode: isSplit ? 'split' : 'pan', sx: e.clientX, sy: e.clientY, vx: tx, vy: ty };
+    if (e.pointerType !== 'mouse') {
+      pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.current.size === 2) {
+        drag.current = null;
+        setDragging(false);
+        pinch.current = { ...twoFinger(), z, x: tx, y: ty };
+        return;
+      }
+      if (pointers.current.size > 2) return;
+    } else {
+      // Desktop mouse is always single-pointer; clear any stale touch/pinch state so panning can never lock up
+      pointers.current.clear();
+      pinch.current = null;
+    }
+    const isSplit = Boolean((e.target as Element | null)?.closest?.('[data-split="1"]'));
+    drag.current = { mode: isSplit ? 'split' : 'pan', pointerId: e.pointerId, sx: e.clientX, sy: e.clientY, vx: tx, vy: ty };
+    setDragging(!isSplit);
   };
-  const onUp = (e: RPointerEvent) => {
-    pointers.current.delete(e.pointerId);
-    if (pinch.current) {
-      if (pointers.current.size < 2) pinch.current = null;
-      return;
+
+  const finishPointer = (e: RPointerEvent, allowDoubleTap: boolean) => {
+    if (e.pointerType !== 'mouse') {
+      pointers.current.delete(e.pointerId);
+      if (pinch.current) {
+        if (pointers.current.size < 2) pinch.current = null;
+        return;
+      }
     }
     const d = drag.current;
+    if (!d || d.pointerId !== e.pointerId) return;
     drag.current = null;
-    // double-tap / double-click toggles fit <-> 1:1 (ignored after a real drag)
-    if (d && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 10) {
+    setDragging(false);
+    // double-tap / double-click toggles fit <-> 1:1 (ignored after a real drag or cancel)
+    if (allowDoubleTap && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 10) {
       const now = Date.now();
       const near = Math.hypot(e.clientX - lastTap.current.x, e.clientY - lastTap.current.y) < 30;
       if (now - lastTap.current.t < 320 && near) {
@@ -161,23 +208,36 @@ function Viewport({ src, compareSrc, live, inset }: { src?: string; compareSrc?:
       } else lastTap.current = { t: now, x: e.clientX, y: e.clientY };
     }
   };
+
   const onMove = (e: RPointerEvent) => {
-    if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const p = pinch.current;
-    if (p && pointers.current.size === 2) {
-      const now = twoFinger();
-      const nz = Math.min(8, Math.max(0.05, p.z * (now.dist / p.dist)));
-      const k = nz / p.z;
-      // keep the image point under the starting midpoint under the current midpoint
-      setView({ z: nz, x: now.mx - (p.mx - p.x) * k, y: now.my - (p.my - p.y) * k });
-      return;
+    if (e.pointerType !== 'mouse' && pointers.current.has(e.pointerId)) {
+      pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const p = pinch.current;
+      if (p && pointers.current.size === 2) {
+        const now = twoFinger();
+        const nz = Math.min(8, Math.max(0.05, p.z * (now.dist / p.dist)));
+        const k = nz / p.z;
+        // keep the image point under the starting midpoint under the current midpoint
+        setView({ z: nz, x: now.mx - (p.mx - p.x) * k, y: now.my - (p.my - p.y) * k });
+        return;
+      }
     }
     const d = drag.current;
-    if (!d || !nat) return;
-    if (d.mode === 'pan') setView({ z, x: d.vx + e.clientX - d.sx, y: d.vy + e.clientY - d.sy });
-    else {
-      const img = box.current!.querySelector('[data-img="a"]')!.getBoundingClientRect();
-      setSplit(Math.min(1, Math.max(0, (e.clientX - img.left) / img.width)));
+    if (!d || d.pointerId !== e.pointerId) return;
+    // If mouse button was released outside the window without firing pointerup, end cleanly instead of sticking
+    if (e.pointerType === 'mouse' && (e.buttons & 5) === 0) {
+      drag.current = null;
+      setDragging(false);
+      return;
+    }
+    if (d.mode === 'pan') {
+      if (!nat && imgRef.current?.naturalWidth) syncNat(imgRef.current);
+      setView({ z, x: d.vx + e.clientX - d.sx, y: d.vy + e.clientY - d.sy });
+    } else {
+      const imgEl = box.current?.querySelector('[data-img="a"]');
+      if (!imgEl) return;
+      const img = imgEl.getBoundingClientRect();
+      if (img.width > 0) setSplit(Math.min(1, Math.max(0, (e.clientX - img.left) / img.width)));
     }
   };
 
@@ -190,40 +250,52 @@ function Viewport({ src, compareSrc, live, inset }: { src?: string; compareSrc?:
   return (
     <div
       ref={box}
-      className={cn('relative min-h-0 flex-1 touch-none overflow-hidden', drag.current?.mode === 'pan' ? 'cursor-grabbing' : 'cursor-grab')}
+      className={cn('relative min-h-0 flex-1 select-none touch-none overflow-hidden', dragging ? 'cursor-grabbing' : 'cursor-grab')}
       onPointerDown={onDown}
       onPointerMove={onMove}
-      onPointerUp={onUp}
-      onPointerCancel={onUp}
+      onPointerUp={(e) => finishPointer(e, true)}
+      onPointerCancel={(e) => finishPointer(e, false)}
+      onLostPointerCapture={(e) => finishPointer(e, false)}
+      onDragStart={(e) => e.preventDefault()}
     >
-      <div ref={setStage} className="absolute flex items-center justify-center" style={{ top: inset.t, right: inset.r, bottom: inset.b, left: inset.l }}>
-        <div className="relative shrink-0 shadow-[0_30px_100px_-20px_rgba(0,0,0,0.95)] ring-1 ring-white/10" style={style} data-img="a">
+      <div ref={setStage} className="absolute flex select-none items-center justify-center" style={{ top: inset.t, right: inset.r, bottom: inset.b, left: inset.l }}>
+        <div className="relative shrink-0 select-none shadow-[0_30px_100px_-20px_rgba(0,0,0,0.95)] ring-1 ring-white/10" style={style} data-img="a">
           <img
+            ref={imgRef}
             src={src}
             alt="Generated output"
             draggable={false}
-            onLoad={(e) => {
-              const t = e.currentTarget;
-              if (!nat || nat.w !== t.naturalWidth || nat.h !== t.naturalHeight) setNat({ w: t.naturalWidth, h: t.naturalHeight });
-            }}
+            onDragStart={(e) => e.preventDefault()}
+            onLoad={(e) => syncNat(e.currentTarget)}
             className={cn('block size-full select-none', z > 1.5 && '[image-rendering:pixelated]', live && 'opacity-90')}
           />
           {compareSrc && (
             <>
-              <img src={compareSrc} alt="Comparison" draggable={false} className="absolute inset-0 block size-full select-none object-fill" style={{ clipPath: `inset(0 0 0 ${split * 100}%)` }} />
-              <div data-split="1" className="absolute inset-y-0 z-10 -ml-3 w-6 cursor-ew-resize" style={{ left: `${split * 100}%` }}>
+              <img
+                src={compareSrc}
+                alt="Comparison"
+                draggable={false}
+                onDragStart={(e) => e.preventDefault()}
+                className="absolute inset-0 block size-full select-none object-fill"
+                style={{ clipPath: `inset(0 0 0 ${split * 100}%)` }}
+              />
+              <div data-split="1" className="absolute inset-y-0 z-10 -ml-3 w-6 cursor-ew-resize select-none" style={{ left: `${split * 100}%` }}>
                 <div data-split="1" className="mx-auto h-full w-0.5 bg-white/90 shadow" />
                 <div data-split="1" className="absolute left-1/2 top-1/2 flex size-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white text-ink-950 shadow-lg">
                   <Columns2 data-split="1" className="size-3.5" />
                 </div>
               </div>
-              <span className="absolute left-2 top-2 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[10.5px]">A</span>
-              <span className="absolute right-2 top-2 rounded bg-black/60 px-1.5 py-0.5 font-mono text-[10.5px]">B</span>
+              <span className="pointer-events-none absolute left-2 top-2 select-none rounded bg-black/60 px-1.5 py-0.5 font-mono text-[10.5px]">A</span>
+              <span className="pointer-events-none absolute right-2 top-2 select-none rounded bg-black/60 px-1.5 py-0.5 font-mono text-[10.5px]">B</span>
             </>
           )}
         </div>
       </div>
-      <div className="glass absolute flex items-center gap-1 rounded-xl p-1 opacity-55 transition-opacity hover:opacity-100 max-md:hidden" style={{ right: inset.r + 4, top: inset.t + 4 }}>
+      <div
+        onPointerDown={(e) => e.stopPropagation()}
+        className="glass absolute flex items-center gap-1 rounded-xl p-1 opacity-55 transition-opacity hover:opacity-100 max-md:hidden"
+        style={{ right: inset.r + 4, top: inset.t + 4 }}
+      >
         <IconButton label="Fit (double-click toggles 1:1)" onClick={() => setView(null)}>
           <Maximize className="size-3.5" />
         </IconButton>
