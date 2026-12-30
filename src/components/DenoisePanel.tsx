@@ -9,6 +9,7 @@ import { useRuntime, useStudio } from '@/store/studio';
 import type { DenoisePicture, GenerationResult, ImageRef } from '@/types/comfy';
 import { droppedFiles, useCombo, usePasteFiles } from './hooks';
 import { ModelRadios } from './InterrogatePanel';
+import { DenoiseRefModBanner, guardDenoiseRun } from './RefModConflict';
 import { LoraStack } from './RightDeck';
 import { Thumb } from './Thumb';
 import { Button, FieldLabel, IconButton, Section, SliderField, Toggle } from './ui/primitives';
@@ -176,13 +177,15 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
 
   const runDenoise = () => {
     if (!list.length || offline || adding > 0 || !!progress) return;
-    // Sync cached caption onto single image if user hasn't overridden it, otherwise denoiseAll reads via captionFor()
-    const payload = list.map((p) => {
-      if (p.prompt.trim()) return p;
-      const hit = activeModel ? captionCache[`${activeModel}|${imgKey(p.image)}`] : '';
-      return hit ? { ...p, prompt: hit } : p;
+    guardDenoiseRun(list, () => {
+      // Sync cached caption onto single image if user hasn't overridden it, otherwise denoiseAll reads via captionFor()
+      const payload = list.map((p) => {
+        if (p.prompt.trim()) return p;
+        const hit = activeModel ? captionCache[`${activeModel}|${imgKey(p.image)}`] : '';
+        return hit ? { ...p, prompt: hit } : p;
+      });
+      void denoiseAll(payload);
     });
-    void denoiseAll(payload);
   };
 
   const status = progress
@@ -201,6 +204,7 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
 
   return (
     <div className="flex flex-col">
+      <DenoiseRefModBanner list={list} className="mx-4 mt-3.5" />
       {/* Target image(s) */}
       <div className="space-y-2.5 border-b border-white/[0.06] px-4 py-3.5">
         <div className="flex items-center justify-between gap-2">

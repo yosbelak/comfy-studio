@@ -11,6 +11,7 @@ import { cancelAll, generate, generateBatch } from '@/services/generation';
 import { useRuntime, useStudio } from '@/store/studio';
 import { PROFILE_META } from './hooks';
 import { H3ComposerRefsBar, uploadH3References } from './H3References';
+import { guardH3Generate, H3RefModRefineBanner } from './RefModConflict';
 import { PromptBox } from './RightDeck';
 import { Button, FieldLabel, IconButton, NumberInput, Segmented, Tip, Toggle } from './ui/primitives';
 
@@ -140,26 +141,30 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
     applyRawText(f.name, await f.text());
   };
 
-  const runBatch = async (promptsToQueue?: string[]) => {
+  const runBatch = (promptsToQueue?: string[]) => {
     const list = promptsToQueue ?? activePrompts.map((p) => p.text);
     if (!list.length || offline || busy) return;
-    setBusy(true);
     setTxtOpen(false);
-    onGenerate?.();
-    await generateBatch(list, promptsToQueue ? 1 : batchState.runsEach);
-    setBusy(false);
+    guardH3Generate(async () => {
+      setBusy(true);
+      onGenerate?.();
+      await generateBatch(list, promptsToQueue ? 1 : batchState.runsEach);
+      setBusy(false);
+    });
   };
 
   const mine = Object.values(jobs).filter((j) => j.status === 'queued' || j.status === 'running');
   const offline = connection !== 'open';
   const negIgnored = cfg <= 1 || profile === 'h3' || (profile === 'krea2' && variant === 'turbo');
 
-  const run = async () => {
+  const run = () => {
     if (offline || busy) return;
-    setBusy(true);
-    onGenerate?.();
-    await generate(count);
-    setBusy(false);
+    guardH3Generate(async () => {
+      setBusy(true);
+      onGenerate?.();
+      await generate(count);
+      setBusy(false);
+    });
   };
   // Ctrl+Enter anywhere outside dialogs = the Generate button; a held key counts once
   const runNow = useRef(run);
@@ -262,6 +267,7 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
               }}
             />
             <H3ComposerRefsBar />
+            <H3RefModRefineBanner compact />
           </>
         )}
         <div className="flex flex-wrap items-center gap-1.5 px-2.5 pb-2.5 pt-1.5">

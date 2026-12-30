@@ -36,6 +36,7 @@ import {
 import { useRuntime, useStudio } from '@/store/studio';
 import type { H3RefModSlot } from '@/types/comfy';
 import { droppedFiles, isH3File, useCombo, usePasteFiles } from './hooks';
+import { H3RefModRefineBanner } from './RefModConflict';
 import { Button, FieldLabel, IconButton, ModelPicker, Section, Segmented, SliderField, Toggle } from './ui/primitives';
 
 /** Insert a RefMod tag (`<Video N>` or `<Picture N>`) cleanly at the end of the positive prompt. */
@@ -166,6 +167,7 @@ export function H3RefModStack({ compact = false }: { compact?: boolean }) {
 
   return (
     <div className="space-y-2.5">
+      <H3RefModRefineBanner />
       <div className="flex items-center justify-between gap-2">
         <span className="font-mono text-[11px] font-semibold text-h3">
           Active Stack ({activeMods.length}/{mods.length})

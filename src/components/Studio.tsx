@@ -26,6 +26,7 @@ import { Gallery } from './Gallery';
 import { useEscape, useIsMobile, useMediaQuery } from './hooks';
 import { InterrogatePanel } from './InterrogatePanel';
 import { PreferencesPanel } from './PreferencesPanel';
+import { RefModConflictDialogs } from './RefModConflict';
 import { RefModsPanel } from './RefModsPanel';
 import { EnginePills, EngineSettings } from './LeftSidebar';
 import { Button, IconButton, Tip } from './ui/primitives';
@@ -54,6 +55,7 @@ export default function Studio() {
         <TopBar desk={desk} floating={!mobile} view={view} setView={setView} onOpenPrefs={() => setPrefsOpen(true)} />
         {desk.launch && <Welcome launch={desk.launch} refresh={desk.refresh} />}
         {mobile ? <MobileViews /> : <DesktopShell view={view} setView={setView} prefsOpen={prefsOpen} setPrefsOpen={setPrefsOpen} />}
+        <RefModConflictDialogs />
         <Toast />
       </div>
     </RTooltip.Provider>

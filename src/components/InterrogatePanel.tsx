@@ -23,6 +23,7 @@ import {
 import { useRuntime, useStudio } from '@/store/studio';
 import type { ImageRef } from '@/types/comfy';
 import { PROFILE_META, useCombo, usePasteFiles } from './hooks';
+import { guardH3Generate } from './RefModConflict';
 import { Thumb } from './Thumb';
 import { Button, FieldLabel, Section, Toggle } from './ui/primitives';
 
@@ -252,10 +253,12 @@ export function InterrogatePanel({ onUse, onGenerate }: { onUse: () => void; onG
 
   const useAndGenerate = () => {
     if (!ready || offline) return;
-    setPrompt('positive', caption);
-    onGenerate?.();
-    onUse();
-    void generate(1);
+    guardH3Generate(() => {
+      setPrompt('positive', caption);
+      onGenerate?.();
+      onUse();
+      void generate(1);
+    });
   };
 
   return (

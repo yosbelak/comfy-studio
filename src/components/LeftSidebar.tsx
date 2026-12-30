@@ -7,6 +7,7 @@ import { useRuntime, useStudio } from '@/store/studio';
 import type { Krea2Style, ProfileId } from '@/types/comfy';
 import { isH3File, isKrea2File, PROFILE_META, useCombo } from './hooks';
 import { H3ReferencesPanel } from './H3References';
+import { H3RefModRefineBanner } from './RefModConflict';
 import { H3RefModsSettingsSection } from './RefModsPanel';
 import { DimensionsPanel, LoraStack, SamplingControls } from './RightDeck';
 import { Button, FieldLabel, IconButton, ModelPicker, Section, Segmented, SliderField, Toggle } from './ui/primitives';
@@ -194,6 +195,7 @@ function H3EnhancePanel() {
         {/* Optional Krea 2 refine */}
         <div className="space-y-2.5 border-t border-white/[0.06] pt-3">
           <Toggle checked={h.refine} onChange={(refine) => update({ refine })} label="Krea 2 skin & detail refine" />
+          <H3RefModRefineBanner />
           {h.refine && (
             <div className="space-y-2.5 rounded-lg border border-white/[0.06] bg-ink-950/50 p-2.5">
               <SliderField label="Denoise" value={h.refineDenoise} onChange={(refineDenoise) => update({ refineDenoise })} min={0.05} max={1} step={0.05} accent="var(--color-k2)" />

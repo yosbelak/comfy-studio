@@ -25,6 +25,7 @@ import { useRuntime, useStudio } from '@/store/studio';
 import { H3ReferencesManager } from './H3References';
 import { PROFILE_META, useCombo } from './hooks';
 import { ModelRadios, WorkQueueList } from './InterrogatePanel';
+import { guardH3Generate } from './RefModConflict';
 import { insertRefModTag, RefModThumb } from './RefModsPanel';
 import { Button, FieldLabel, Section, Segmented, Toggle } from './ui/primitives';
 
@@ -119,11 +120,13 @@ export function ExpandPanel({ onUse, onGenerate, onOpenRefMods }: { onUse: () =>
 
   const useAndGenerate = () => {
     if (!result.trim() || offline) return;
-    setPrompt('positive', result);
-    useExpand.setState({ lastSyncedPrompt: result });
-    onGenerate?.();
-    onUse();
-    void generate(1);
+    guardH3Generate(() => {
+      setPrompt('positive', result);
+      useExpand.setState({ lastSyncedPrompt: result });
+      onGenerate?.();
+      onUse();
+      void generate(1);
+    });
   };
 
   const promptDiffersFromSeed = !!positive.trim() && positive.trim() !== seed.trim();

@@ -7,6 +7,7 @@ import {
   refModTagsFor,
 } from '@/lib/pipelines';
 import { DEFAULT_MODELS } from '@/lib/presets';
+import { detectDenoiseRefModConflict, detectH3RefModRefineConflict } from '@/lib/refmodConflict';
 import { describeNode } from '@/lib/stages';
 import { validateGraph } from '@/lib/workflowMutator';
 import { formatExpandUserPrompt, resolveExpandMode } from '@/services/expand';
@@ -26,6 +27,7 @@ vi.hoisted(() => {
 
 const { useStudio } = await import('@/store/studio');
 const { useRefModInH3 } = await import('@/components/RefModsPanel');
+const { guardDenoiseRun, guardH3Generate, useConflictGuard } = await import('@/components/RefModConflict');
 
 const modA: H3RefModSlot = {
   id: 'm1',
@@ -399,5 +401,91 @@ describe('H3 RefMods pipeline, state, creation, and Expand sync', () => {
     // Clicking the sole active RefMod toggles it off cleanly
     useRefModInH3({ name: 'sylvia', kind: 'video' });
     expect(useStudio.getState().h3.refMods).toEqual([]);
+  });
+
+  it('detects RefMod vs Krea 2 refine and Denoise conflicts and honors session-only guard suppression', () => {
+    const st = useStudio.getState();
+    st.setProfile('h3');
+    useStudio.setState((s) => ({
+      h3: { ...s.h3, refine: true, refineDenoise: 0.45, refMods: [modA] },
+    }));
+
+    expect(detectH3RefModRefineConflict(useStudio.getState())).toMatchObject({
+      hasConflict: true,
+      modNames: ['Sylvia'],
+      refineDenoise: 0.45,
+    });
+    // Disabled RefMods, Krea 2 profile, or refine off -> no conflict
+    expect(
+      detectH3RefModRefineConflict({
+        profile: 'h3',
+        h3: { refine: true, refineDenoise: 0.45, refMods: [modDisabled] },
+      }).hasConflict,
+    ).toBe(false);
+    expect(
+      detectH3RefModRefineConflict({
+        profile: 'krea2',
+        h3: { refine: true, refineDenoise: 0.45, refMods: [modA] },
+      }).hasConflict,
+    ).toBe(false);
+    expect(
+      detectH3RefModRefineConflict({
+        profile: 'h3',
+        h3: { refine: false, refineDenoise: 0.45, refMods: [modA] },
+      }).hasConflict,
+    ).toBe(false);
+
+    // Pre-generate guard intercepts into modal until suppressed for the session
+    useConflictGuard.setState({ suppressH3RefineConfirm: false, suppressDenoiseConfirm: false, pending: null });
+    let ran = 0;
+    guardH3Generate(() => ran++);
+    expect(ran).toBe(0);
+    expect(useConflictGuard.getState().pending?.kind).toBe('h3-refine');
+
+    useConflictGuard.setState({ suppressH3RefineConfirm: true, pending: null });
+    guardH3Generate(() => ran++);
+    expect(ran).toBe(1);
+    expect(useConflictGuard.getState().pending).toBeNull();
+
+    // Denoise conflict triggers from RefMod-generated target image OR active RefMod stack
+    const modOutImg = { filename: 'sylvia_out.png', subfolder: '', type: 'output' as const };
+    const plainImg = { filename: 'plain.png', subfolder: '', type: 'output' as const };
+    const reqWithMod = useStudio.getState().buildRequest();
+    const fakeHistory = [
+      {
+        id: 'hist-mod',
+        promptId: 'p-mod',
+        images: [modOutImg],
+        profile: 'h3' as const,
+        badge: 'H3-MOD-SR',
+        createdAt: Date.now(),
+        durationMs: 10000,
+        request: reqWithMod,
+      },
+    ];
+
+    // RefMod target image triggers even if active RefMods were cleared
+    const fromImg = detectDenoiseRefModConflict([{ image: modOutImg, prompt: '' }], fakeHistory, []);
+    expect(fromImg).toMatchObject({ hasConflict: true, fromTargetImages: true, fromActiveStack: false, modNames: ['Sylvia'] });
+
+    // Active RefMod stack triggers even on a plain/external target image
+    const fromStack = detectDenoiseRefModConflict([{ image: plainImg, prompt: '' }], fakeHistory, [modB]);
+    expect(fromStack).toMatchObject({ hasConflict: true, fromTargetImages: false, fromActiveStack: true, modNames: ['Yena'] });
+
+    // Neither active RefMods nor RefMod target image -> clean
+    expect(detectDenoiseRefModConflict([{ image: plainImg, prompt: '' }], fakeHistory, []).hasConflict).toBe(false);
+
+    // guardDenoiseRun intercepts into denoise modal and respects session suppression
+    useStudio.setState({ history: fakeHistory });
+    useStudio.getState().clearH3RefMods();
+    useConflictGuard.setState({ suppressDenoiseConfirm: false, pending: null });
+    let denoiseRan = 0;
+    guardDenoiseRun([{ image: modOutImg, prompt: '' }], () => denoiseRan++);
+    expect(denoiseRan).toBe(0);
+    expect(useConflictGuard.getState().pending?.kind).toBe('denoise');
+
+    useConflictGuard.setState({ suppressDenoiseConfirm: true, pending: null });
+    guardDenoiseRun([{ image: modOutImg, prompt: '' }], () => denoiseRan++);
+    expect(denoiseRan).toBe(1);
   });
 });
