@@ -61,11 +61,12 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
   const variant = useStudio((s) => s.krea2.variant);
   const h3 = useStudio((s) => s.h3);
   const { width, height, batch } = useStudio((s) => s.sampling[s.profile]);
-  const activeRefCount = activeH3References(h3.references).length;
+  const activeRefCount = profile === 'h3' ? activeH3References(h3.references).length : 0;
+  const engineShort = PROFILE_META[profile].short;
   const pipelineSummary =
     profile === 'krea2'
-      ? `K2 ${variant === 'turbo' ? 'Turbo' : 'RAW'}`
-      : [activeRefCount > 0 ? `H3 · ${activeRefCount} ref${activeRefCount === 1 ? '' : 's'}` : 'H3', h3.refine && 'K2', h3.kandinskySr && `SR ${h3.srScale ?? '2x'}`]
+      ? `KREA 2 · ${variant === 'turbo' ? 'Turbo' : 'RAW'}`
+      : [activeRefCount > 0 ? `H3 · ${activeRefCount} ref${activeRefCount === 1 ? '' : 's'}` : 'H3 IMAGE', h3.refine && 'K2', h3.kandinskySr && `SR ${h3.srScale ?? '2x'}`]
           .filter(Boolean)
           .join(' → ');
   const jobs = useRuntime((s) => s.jobs);
@@ -200,8 +201,9 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
           }
         }}
         className={cn(
-          'glass mx-auto max-w-4xl rounded-[22px] transition-colors focus-within:border-white/15',
-          txtDrag && 'border-sr/70 ring-1 ring-sr/40',
+          'glass mx-auto max-w-4xl rounded-[22px] transition-colors',
+          profile === 'krea2' ? '!border-k2/30 focus-within:!border-k2/55' : '!border-h3/30 focus-within:!border-h3/55',
+          txtDrag && '!border-sr/70 ring-1 ring-sr/40',
         )}
       >
         <div className="relative px-3.5 pt-2.5">
@@ -249,7 +251,7 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
                 e.target.value = '';
               }}
             />
-            <H3ComposerRefsBar onAddClick={() => refFileInput.current?.click()} />
+            <H3ComposerRefsBar />
           </>
         )}
         <div className="flex flex-wrap items-center gap-1.5 px-2.5 pb-2.5 pt-1.5">
@@ -260,15 +262,17 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
               title="Add reference images for H3 (<Picture 1>, <Picture 2>, …) — or drag & drop images here"
             >
               <ImagePlus className="size-3.5 text-h3" />
-              <span>Refs</span>
+              <span>+ Refs</span>
               {activeRefCount > 0 && (
                 <span className="rounded bg-h3/25 px-1 py-px font-mono text-[10px] text-h3">{activeRefCount}</span>
               )}
             </Chip>
           )}
           <Chip
-            disabled={!positive.trim()}
-            onClick={() => (useExpand.setState({ seed: positive }), onTool('expand'))}
+            onClick={() => {
+              if (positive.trim()) useExpand.setState({ seed: positive, lastSyncedPrompt: positive });
+              onTool('expand');
+            }}
             title={
               profile === 'h3'
                 ? activeRefCount > 0
@@ -531,25 +535,33 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
                         aria-label="Runs per prompt"
                       />
                     </label>
-                    <Button
-                      size="md"
-                      variant="primary"
+                    <button
+                      type="button"
                       disabled={!activePrompts.length || offline || busy}
                       onClick={() => void runBatch()}
+                      style={{ background: PROFILE_META[profile].color }}
+                      className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md px-3 text-[12.5px] font-semibold text-ink-950 transition-all hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40 pointer-coarse:h-10"
                     >
-                      <Play className="size-3.5 fill-current" /> Queue all ({activePrompts.length * batchState.runsEach})
-                    </Button>
+                      <Play className="size-3.5 fill-current" /> Queue all · {engineShort} ({activePrompts.length * batchState.runsEach})
+                    </button>
                   </div>
                 </div>
               </Dialog.Content>
             </Dialog.Portal>
           </Dialog.Root>
 
-          <Chip onClick={() => onTool('settings')} title="Active pipeline and dimensions — click to open Settings" className="max-sm:hidden">
-            <span className="size-1.5 shrink-0 rounded-full" style={{ background: PROFILE_META[profile].color }} />
+          <Chip
+            onClick={() => onTool('settings')}
+            title="Active engine and dimensions — click to open Settings"
+            className={cn(
+              'max-sm:hidden font-semibold',
+              profile === 'krea2' ? 'border-k2/45 bg-k2/12 text-k2 hover:border-k2/70 hover:text-k2' : 'border-h3/45 bg-h3/12 text-h3 hover:border-h3/70 hover:text-h3',
+            )}
+          >
+            <span className="size-2 shrink-0 rounded-full" style={{ background: PROFILE_META[profile].color }} />
             <span className="font-mono text-[11px]">{pipelineSummary}</span>
-            <span className="text-ink-500">·</span>
-            <span className="font-mono text-[11px] text-ink-400">
+            <span className="opacity-50">·</span>
+            <span className="font-mono text-[11px] text-ink-200 font-normal">
               {width}×{height}
               {batch > 1 ? ` ×${batch}` : ''}
             </span>
@@ -563,14 +575,22 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
                 </Button>
               </Tip>
             )}
-            <Button variant="primary" className="relative h-8 rounded-xl px-4 pointer-coarse:h-10" onClick={run} disabled={offline || busy} title="Ctrl+Enter">
-              Generate{count > 1 && <span className="font-mono text-[11.5px] opacity-60">×{count}</span>}
+            <button
+              type="button"
+              onClick={run}
+              disabled={offline || busy}
+              title={`Generate with ${PROFILE_META[profile].label} (Ctrl+Enter)`}
+              style={{ background: PROFILE_META[profile].color }}
+              className="relative inline-flex h-8 items-center justify-center gap-1.5 rounded-xl px-4 text-[12.5px] font-semibold text-ink-950 shadow-sm transition-all hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40 pointer-coarse:h-10"
+            >
+              <span>Generate · {engineShort}</span>
+              {count > 1 && <span className="font-mono text-[11.5px] opacity-75">×{count}</span>}
               {(mine.length > 0 || remaining > 0) && (
-                <span className="absolute -right-1.5 -top-1.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full border border-ink-900 bg-ink-300 px-1 font-mono text-[10px] font-semibold text-ink-950">
+                <span className="absolute -right-1.5 -top-1.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full border border-ink-900 bg-ink-100 px-1 font-mono text-[10px] font-bold text-ink-950">
                   {Math.max(mine.length, remaining)}
                 </span>
               )}
-            </Button>
+            </button>
           </span>
         </div>
         {offline && <p className="px-4 pb-2.5 text-[11.5px] text-danger">ComfyUI is not connected ({connection}).</p>}

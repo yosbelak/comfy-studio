@@ -32,31 +32,35 @@ export function EngineSettings() {
 
 const ENGINE_ICONS: Record<ProfileId, typeof Zap> = { krea2: Zap, h3: Image };
 
-/** Engine switch as a clean segmented pill in the top bar (and top of Settings on mobile). */
+/** Engine switch as a high-contrast color-coded segmented pill in the top bar (amber = Krea 2, violet = H3 Image). */
 export function EnginePills({ className }: { className?: string }) {
   const profile = useStudio((s) => s.profile);
   const setProfile = useStudio((s) => s.setProfile);
   return (
-    <div role="radiogroup" aria-label="Model engine" className={cn('glass flex items-center gap-0.5 rounded-xl p-1', className)}>
+    <div role="radiogroup" aria-label="Model engine" className={cn('glass flex items-center gap-1 rounded-xl p-1', className)}>
       {(Object.keys(PROFILE_META) as ProfileId[]).map((id) => {
         const m = PROFILE_META[id];
         const Icon = ENGINE_ICONS[id];
         const active = profile === id;
+        const activeStyle =
+          id === 'krea2'
+            ? 'border-k2/65 bg-k2/20 text-k2 shadow-[0_0_18px_-5px_rgba(224,164,106,0.55)]'
+            : 'border-h3/65 bg-h3/20 text-h3 shadow-[0_0_18px_-5px_rgba(169,154,240,0.55)]';
         return (
           <button
             key={id}
+            type="button"
             role="radio"
             aria-checked={active}
             title={m.sub}
             onClick={() => setProfile(id)}
-            style={active ? { boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${m.color} 38%, transparent)` } : undefined}
             className={cn(
-              'flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:h-9 max-md:gap-1 max-md:px-1.5 max-md:text-[11.5px]',
-              active ? 'bg-white/10 text-ink-100' : 'text-ink-400 hover:bg-white/5 hover:text-ink-200',
+              'flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[12px] font-semibold transition-all focus-visible:outline-2 focus-visible:outline-accent pointer-coarse:h-9 max-md:gap-1 max-md:px-2 max-md:text-[11.5px]',
+              active ? activeStyle : 'border-transparent text-ink-400 hover:bg-white/5 hover:text-ink-200',
             )}
           >
-            <Icon className="size-3.5 shrink-0" style={{ color: active ? m.color : undefined }} />
-            {m.label}
+            <Icon className="size-3.5 shrink-0" />
+            <span>{m.label}</span>
           </button>
         );
       })}

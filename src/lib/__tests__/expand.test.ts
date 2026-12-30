@@ -24,13 +24,15 @@ describe('prompt expander', () => {
     expect(cleanExpansion('<think>first I will')).toBe('');
     expect(cleanExpansion('first I will</think>\nA red fox')).toBe('A red fox');
   });
-  it('resolves Auto expand mode from active engine and loaded H3 references', () => {
+  it('resolves Expand mode strictly to Krea 2 when Krea 2 is selected, and syncs H3 T2I / H3 Ref on H3', () => {
     expect(resolveExpandMode('auto', 'krea2', 0)).toBe('krea2');
     expect(resolveExpandMode('auto', 'krea2', 2)).toBe('krea2');
+    expect(resolveExpandMode('h3-ref', 'krea2', 2)).toBe('krea2');
+    expect(resolveExpandMode('h3-t2i', 'krea2', 0)).toBe('krea2');
     expect(resolveExpandMode('auto', 'h3', 0)).toBe('h3-t2i');
     expect(resolveExpandMode('auto', 'h3', 2)).toBe('h3-ref');
-    expect(resolveExpandMode('h3-ref', 'krea2', 0)).toBe('h3-ref');
-    expect(resolveExpandMode('krea2', 'h3', 2)).toBe('krea2');
+    expect(resolveExpandMode('h3-ref', 'h3', 0)).toBe('h3-ref');
+    expect(resolveExpandMode('h3-t2i', 'h3', 2)).toBe('h3-t2i');
   });
   it('builds MiniMax H3 Reference prompts with active <Picture N> slots, labels, and <Subject N> rules', () => {
     const refs = [

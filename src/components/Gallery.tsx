@@ -42,7 +42,7 @@ export function Gallery({ onOpen, onDenoise, inset }: { onOpen: () => void; onDe
   };
 
   const denoise = () => {
-    addToDenoise(denoisePictures(history.filter((h) => sel.has(h.id))));
+    addToDenoise(denoisePictures(history.filter((h) => sel.has(h.id))), { replace: true, manual: true });
     done();
     onDenoise();
   };

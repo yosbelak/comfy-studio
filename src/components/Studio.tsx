@@ -71,9 +71,9 @@ function SettingsContent() {
   return <EngineSettings />;
 }
 
-function ToolContent({ tool, onLibrary }: { tool: Tool; onLibrary: () => void }) {
-  if (tool === 'interrogate') return <InterrogatePanel onUse={() => {}} />;
-  if (tool === 'expand') return <ExpandPanel onUse={() => {}} />;
+function ToolContent({ tool, onLibrary, onGenerate }: { tool: Tool; onLibrary: () => void; onGenerate: () => void }) {
+  if (tool === 'interrogate') return <InterrogatePanel onUse={() => {}} onGenerate={onGenerate} />;
+  if (tool === 'expand') return <ExpandPanel onUse={() => {}} onGenerate={onGenerate} />;
   if (tool === 'preferences') return <PreferencesPanel />;
   if (tool === 'denoise') return <DenoisePanel onLibrary={onLibrary} />;
   return <SettingsContent />;
@@ -180,7 +180,7 @@ function DesktopShell({
               </IconButton>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              <ToolContent tool={current.id} onLibrary={openLibrary} />
+              <ToolContent tool={current.id} onLibrary={openLibrary} onGenerate={() => setView('canvas')} />
             </div>
           </aside>
         )}
@@ -208,9 +208,9 @@ type MobileView = 'create' | 'settings' | 'denoise' | 'interrogate' | 'expand' |
 const MOBILE_TABS: { id: MobileView; label: string; icon: typeof Cpu }[] = [
   { id: 'create', label: 'Create', icon: PenLine },
   { id: 'settings', label: 'Settings', icon: SlidersHorizontal },
-  { id: 'denoise', label: 'Denoise', icon: Wand2 },
-  { id: 'interrogate', label: 'Interrogate', icon: ScanText },
   { id: 'expand', label: 'Expand', icon: Sparkles },
+  { id: 'interrogate', label: 'Interrogate', icon: ScanText },
+  { id: 'denoise', label: 'Denoise', icon: Wand2 },
   { id: 'gallery', label: 'Library', icon: LayoutGrid },
 ];
 
@@ -239,8 +239,8 @@ function MobileViews() {
           </>
         )}
         {view === 'denoise' && <DenoisePanel onLibrary={() => (useRuntime.getState().set({ librarySelect: true }), setView('gallery'))} />}
-        {view === 'interrogate' && <InterrogatePanel onUse={() => setView('create')} />}
-        {view === 'expand' && <ExpandPanel onUse={() => setView('create')} />}
+        {view === 'interrogate' && <InterrogatePanel onUse={() => setView('create')} onGenerate={() => setView('create')} />}
+        {view === 'expand' && <ExpandPanel onUse={() => setView('create')} onGenerate={() => setView('create')} />}
         {view === 'gallery' && <Gallery onOpen={() => setView('create')} onDenoise={() => setView('denoise')} />}
       </div>
       {view === 'create' && <Composer onTool={(t) => setView(t === 'preferences' ? 'settings' : t)} />}

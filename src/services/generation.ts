@@ -57,14 +57,23 @@ function track<T extends JobEvent>(type: T, fn: (d: Extract<WsMessage, { type: T
 
 // Renders waiting in ComfyUI also live in the tab's sessionStorage, one key each, so a page reload can pick them up again.
 const RUN_KEY = 'comfy-studio.run.';
-type SavedRun = Pick<PendingMeta, 'request' | 'prompt' | 'images' | 'kind'> & Pick<JobState, 'queuedAt' | 'startedAt'>;
+type SavedRun = Pick<PendingMeta, 'request' | 'prompt' | 'images' | 'kind'> & Pick<JobState, 'queuedAt' | 'startedAt' | 'badge' | 'profile'>;
 
 function saveRun(promptId: string) {
   const meta = pending.get(promptId);
   const job = useRuntime.getState().jobs[promptId];
   // text jobs answer a callback of the page that asked, which a reload can't bring back
   if (!meta || !job || meta.onFinish) return;
-  const run: SavedRun = { request: meta.request, prompt: meta.prompt, images: meta.images, kind: meta.kind, queuedAt: job.queuedAt, startedAt: job.startedAt };
+  const run: SavedRun = {
+    request: meta.request,
+    prompt: meta.prompt,
+    images: meta.images,
+    kind: meta.kind,
+    queuedAt: job.queuedAt,
+    startedAt: job.startedAt,
+    badge: job.badge,
+    profile: job.profile,
+  };
   try {
     sessionStorage.setItem(RUN_KEY + promptId, JSON.stringify(run));
   } catch {
@@ -86,9 +95,9 @@ function restoreRuns() {
     const ids = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i)!).filter((k) => k.startsWith(RUN_KEY)).map((k) => k.slice(RUN_KEY.length));
     for (const id of ids) {
       if (pending.has(id)) continue;
-      const { queuedAt, startedAt, ...meta } = JSON.parse(sessionStorage.getItem(RUN_KEY + id)!) as SavedRun;
+      const { queuedAt, startedAt, badge, profile, ...meta } = JSON.parse(sessionStorage.getItem(RUN_KEY + id)!) as SavedRun;
       pending.set(id, meta);
-      jobs[id] = { promptId: id, status: startedAt ? 'running' : 'queued', queuedAt, startedAt, value: 0, max: 0, kind: meta.kind };
+      jobs[id] = { promptId: id, status: startedAt ? 'running' : 'queued', queuedAt, startedAt, value: 0, max: 0, kind: meta.kind, badge, profile };
     }
   } catch {
     // storage blocked: nothing to restore
@@ -285,10 +294,12 @@ function withDslrExif(prompt: ApiPrompt): ApiPrompt {
 
 async function enqueue(graph: ApiPrompt, request: GenerationRequest | null, kind: 'generate' | 'upscale') {
   const prompt = withDslrExif(graph);
+  const badge = kind === 'upscale' ? (prompt.sr_upscale ? 'KANDINSKY-SR' : 'UPSCALE') : request ? profileBadge(request) : undefined;
+  const profile = request?.profile;
   const res = await comfy.queuePrompt(prompt, { extra_data: { preview_method: 'auto', extra_pnginfo: request ? { studio: request } : {} } });
   pending.set(res.prompt_id, { request, prompt, images: [], kind });
   useRuntime.setState((s) => ({
-    jobs: { ...s.jobs, [res.prompt_id]: { promptId: res.prompt_id, status: 'queued', queuedAt: Date.now(), value: 0, max: 0, kind } },
+    jobs: { ...s.jobs, [res.prompt_id]: { promptId: res.prompt_id, status: 'queued', queuedAt: Date.now(), value: 0, max: 0, kind, badge, profile } },
   }));
   saveRun(res.prompt_id);
   const missed = early.get(res.prompt_id);
@@ -394,9 +405,17 @@ export async function denoiseAll(pictures: DenoisePicture[]): Promise<number> {
   }
   const before = cancels;
   rt.set({ followLive: true, denoiseSent: 0, denoiseProgress: { done: 0, total } });
-  // asked for all at once: ComfyUI then writes every prompt before the first render and swaps models once, not per picture
+  // asked for all at once: ComfyUI then writes every prompt before the first render and swaps models once, not per picture.
+  // Always read the image caption visually unless the user explicitly pre-read/edited a caption on this Denoise entry.
   const prompts = pictures.map((p) => {
-    const prompt = img2img.autoCaption && !p.prompt ? captionFor(p.image) : Promise.resolve(p.prompt);
+    const key = `${p.image.type}/${p.image.subfolder}/${p.image.filename}`;
+    const trimmed = p.prompt.trim();
+    const prompt = trimmed
+      ? Promise.resolve(trimmed)
+      : captionFor(p.image).then((text) => {
+          useRuntime.getState().updateDenoisePrompt(key, text);
+          return text;
+        });
     prompt.catch(() => {}); // reported when it's this picture's turn
     return prompt;
   });
@@ -407,7 +426,7 @@ export async function denoiseAll(pictures: DenoisePicture[]): Promise<number> {
       const caption = await prompts[i];
       const size = await denoiseSize(image, maxMp);
       if (cancels !== before) break;
-      const id = await queueRun({ ...base, sampling: { ...base.sampling, ...size }, img2img: { ...img2img, image, caption } });
+      const id = await queueRun({ ...base, sampling: { ...base.sampling, ...size }, img2img: { ...img2img, autoCaption: true, image, caption } });
       if (cancels !== before) {
         await cancelJob(id); // cancelled while it was being sent
         break;
@@ -508,7 +527,7 @@ export async function enqueueTextJob(graph: ApiPrompt, kind: TextJobKind, callba
   const res = await comfy.queuePrompt(graph);
   pending.set(res.prompt_id, { request: null, prompt: graph, images: [], kind, onStart: callbacks.onStart, onFinish: callbacks.onFinish });
   useRuntime.setState((s) => ({
-    jobs: { ...s.jobs, [res.prompt_id]: { promptId: res.prompt_id, status: 'queued', queuedAt: Date.now(), value: 0, max: 0, kind } },
+    jobs: { ...s.jobs, [res.prompt_id]: { promptId: res.prompt_id, status: 'queued', queuedAt: Date.now(), value: 0, max: 0, kind, badge: kind.toUpperCase() } },
   }));
   const missed = early.get(res.prompt_id);
   early.delete(res.prompt_id);

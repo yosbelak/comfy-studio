@@ -45,6 +45,8 @@ export function ImageActions({ onDenoise }: { onDenoise: () => void }) {
  */
 export function Canvas({ inset = NO_INSET, actions = true, onDenoise }: { inset?: Inset; actions?: boolean; onDenoise: () => void }) {
   const { active, selected, compare, previewUrl, showPreview } = useShown();
+  // Reserve 44px below the top inset whenever a job is active so the slim status pill never covers the preview image
+  const viewInset: Inset = active ? { ...inset, t: inset.t + 44 } : inset;
   return (
     <main className="stage-bg relative flex min-w-0 flex-1 flex-col overflow-hidden">
       {selected && (
@@ -56,7 +58,7 @@ export function Canvas({ inset = NO_INSET, actions = true, onDenoise }: { inset?
         src={showPreview ? previewUrl! : selected ? comfy.viewUrl(selected.images[0]) : undefined}
         compareSrc={!showPreview && compare && compare.id !== selected?.id ? comfy.viewUrl(compare.images[0]) : undefined}
         live={showPreview}
-        inset={inset}
+        inset={viewInset}
       />
       {active && <StatusOverlay job={active} inset={inset} />}
       {actions && selected && !showPreview && (
@@ -270,102 +272,133 @@ const fmt = (ms: number) => {
 
 function StatusOverlay({ job, inset }: { job: JobState; inset: Inset }) {
   const now = useNow(true);
+  const studioProfile = useStudio((s) => s.profile);
   const followLive = useRuntime((s) => s.followLive);
   const setRt = useRuntime((s) => s.set);
   const queued = job.status === 'queued';
   const pct = job.max ? job.value / job.max : 0;
   const elapsed = job.startedAt ? now - job.startedAt : now - job.queuedAt;
   const eta = job.stepMs && job.max ? job.stepMs * (job.max - job.value) : undefined;
-  const label = queued ? 'Waiting in queue' : (job.nodeTitle && !job.nodeTitle.startsWith('studio:') ? job.nodeTitle : job.nodeClass) ?? 'Starting';
-  const kindPrefix: Record<JobState['kind'], string> = {
-    generate: '',
-    upscale: 'Upscale · ',
-    interrogate: 'Interrogate · ',
-    modify: 'Modify · ',
-    expand: 'Expand · ',
-  };
+  const currentStage = job.stages?.at(-1)?.label;
+  const fallbackLabel = queued ? 'Waiting in queue' : (job.nodeTitle && !job.nodeTitle.startsWith('studio:') ? job.nodeTitle : job.nodeClass) ?? 'Starting';
+  const label = queued ? 'Waiting in queue' : currentStage ?? fallbackLabel;
+  const badge =
+    job.badge ??
+    (job.kind === 'upscale'
+      ? 'UPSCALE'
+      : job.kind === 'generate'
+        ? (job.profile ?? studioProfile) === 'h3'
+          ? 'H3'
+          : 'KREA 2'
+        : job.kind.toUpperCase());
+  const accent = badgeColor(badge);
+  const stages = job.stages ?? [];
+
   return (
-    <div className="pointer-events-none absolute flex justify-center p-3" style={{ top: inset.t, left: inset.l, right: inset.r }}>
-      <div className="glass pointer-events-auto w-[min(520px,100%)] rounded-2xl p-3" role="status" aria-live="polite">
-        <div className="flex items-center justify-between gap-3 text-[12px]">
-          <span className="flex min-w-0 items-center gap-2">
-            <span className={cn('size-2 shrink-0 rounded-full', queued ? 'bg-ink-400' : 'animate-pulse bg-accent')} />
-            <span className="truncate font-medium text-ink-100">{`${kindPrefix[job.kind]}${label}`}</span>
-            {job.node && <span className="font-mono text-[11px] text-ink-500">#{job.node}</span>}
-            {!queued && !followLive && (
+    <div className="pointer-events-none absolute flex justify-center px-3 pt-1" style={{ top: inset.t, left: inset.l, right: inset.r }}>
+      <div
+        className="glass pointer-events-auto relative flex h-9 max-w-[min(640px,100%)] items-center gap-2.5 overflow-hidden rounded-full px-3 text-[11.5px]"
+        role="status"
+        aria-live="polite"
+      >
+        <span
+          className="flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 font-mono text-[10px] font-bold"
+          style={{
+            color: accent,
+            background: `color-mix(in srgb, ${accent} 18%, transparent)`,
+            boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${accent} 45%, transparent)`,
+          }}
+        >
+          <span className={cn('size-1.5 shrink-0 rounded-full', !queued && 'animate-pulse')} style={{ background: accent }} />
+          {badge}
+        </span>
+
+        <span className="min-w-0 flex-1 truncate font-medium text-ink-100" title={label}>
+          {label}
+        </span>
+
+        {!queued && !followLive && (
+          <button
+            type="button"
+            onClick={() => setRt({ followLive: true })}
+            style={{ color: accent, borderColor: `color-mix(in srgb, ${accent} 55%, transparent)` }}
+            className="shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold hover:bg-white/5"
+          >
+            ● Live
+          </button>
+        )}
+
+        <span className="shrink-0 font-mono text-[11px] text-ink-300">
+          {job.max > 0 && `${job.value}/${job.max} · `}
+          {fmt(elapsed)}
+          {eta !== undefined && <span className="text-ink-500 max-sm:hidden"> · ETA {fmt(eta)}</span>}
+        </span>
+
+        {!queued && stages.length > 0 && (
+          <Popover.Root>
+            <Popover.Trigger asChild>
               <button
-                onClick={() => setRt({ followLive: true })}
-                className="shrink-0 rounded-full border border-accent/60 px-2 py-0.5 text-[11px] font-medium text-accent hover:bg-accent/10 pointer-coarse:py-1.5"
+                type="button"
+                title="Inspect step timings"
+                className="flex shrink-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] text-ink-300 hover:border-white/25 hover:text-ink-100"
               >
-                ● Live
+                <span>{stages.length}st</span>
+                <ChevronDown className="size-3" />
               </button>
-            )}
-          </span>
-          <span className="shrink-0 font-mono text-[11.5px] text-ink-300">
-            {job.max > 0 && `${job.value}/${job.max} · `}
-            {fmt(elapsed)}
-            {eta !== undefined && <span className="text-ink-500"> · ETA {fmt(eta)}</span>}
-            {job.stepMs && <span className="text-ink-500"> · {(job.stepMs / 1000).toFixed(2)} s/it</span>}
-          </span>
+            </Popover.Trigger>
+            <Popover.Portal>
+              <Popover.Content side="bottom" align="end" sideOffset={8} collisionPadding={12} className="glass z-50 w-96 max-w-[calc(100vw-24px)] rounded-xl p-3 shadow-2xl">
+                <StagePopoverList job={job} now={now} accent={accent} />
+              </Popover.Content>
+            </Popover.Portal>
+          </Popover.Root>
+        )}
+
+        {/* Thin bottom progress line inside the slim pill */}
+        <div className={cn('pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-white/[0.06]', (queued || job.max === 0) && 'shimmer')}>
+          <div className="h-full transition-[width] duration-200" style={{ width: `${pct * 100}%`, background: accent }} />
         </div>
-        <div className={cn('relative mt-2.5 h-1 overflow-hidden rounded-full bg-ink-700', (queued || job.max === 0) && 'shimmer')}>
-          <div className="h-full rounded-full bg-accent transition-[width] duration-200" style={{ width: `${pct * 100}%` }} />
-        </div>
-        {!queued && <StageList job={job} now={now} />}
       </div>
     </div>
   );
 }
 
-/** Every step of the run so far: what it is, how long it took, and live progress for the current one. */
-function StageList({ job, now }: { job: JobState; now: number }) {
-  const [open, setOpen] = useState(() => {
-    try {
-      return localStorage.getItem('studio-stage-details') !== '0';
-    } catch {
-      return true;
-    }
-  });
+/** Step-by-step timings rendered only on demand inside a floating popover so the live preview stays clear. */
+function StagePopoverList({ job, now, accent }: { job: JobState; now: number; accent: string }) {
   const list = useRef<HTMLOListElement>(null);
   const stages = job.stages ?? [];
-  // braces matter: scrollIntoView returns a Promise in current Chromium, and an effect must not return one
   useEffect(() => {
     list.current?.lastElementChild?.scrollIntoView({ block: 'nearest' });
   }, [stages.length]);
-  const flip = () => {
-    setOpen(!open);
-    try {
-      localStorage.setItem('studio-stage-details', open ? '0' : '1');
-    } catch {
-      /* private window: just don't remember */
-    }
-  };
   return (
-    <div className="mt-2.5">
-      <button onClick={flip} aria-expanded={open} className="flex items-center gap-1 text-[11px] text-ink-400 hover:text-ink-200">
-        <ChevronDown className={cn('size-3 transition-transform', !open && '-rotate-90')} />
-        {stages.length} step{stages.length === 1 ? '' : 's'}
-        {job.cached ? ` · ${job.cached} reused from the last run` : ''}
-      </button>
-      {open && (
-        <ol ref={list} className="mt-1.5 max-h-48 space-y-0.5 overflow-y-auto pr-1 font-mono text-[11px]">
-          {stages.map((s, i) => {
-            const live = !s.end;
-            const ms = (s.end ?? now) - s.start;
-            return (
-              <li key={`${s.node}-${i}`} className={cn('flex items-center gap-2', live ? 'text-ink-100' : 'text-ink-400')}>
-                {live ? <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-accent" /> : <Check className="size-3 shrink-0 text-ink-500" />}
-                <span className="min-w-0 flex-1 truncate font-sans text-[11.5px]" title={s.label}>
-                  {s.label}
-                </span>
-                {s.max ? <span className="shrink-0 text-ink-500">{s.value}/{s.max}</span> : null}
-                {/* a step under 50 ms is a setting change, not work: no time shown */}
-                <span className="w-14 shrink-0 text-right">{live || ms >= 50 ? fmtDuration(ms) : ''}</span>
-              </li>
-            );
-          })}
-        </ol>
-      )}
+    <div>
+      <div className="mb-2 flex items-center justify-between font-mono text-[10.5px] text-ink-400">
+        <span>
+          {stages.length} step{stages.length === 1 ? '' : 's'}
+          {job.cached ? ` · ${job.cached} cached` : ''}
+        </span>
+        {job.stepMs && <span>{(job.stepMs / 1000).toFixed(2)} s/it</span>}
+      </div>
+      <ol ref={list} className="max-h-56 space-y-1 overflow-y-auto pr-1 font-mono text-[11px]">
+        {stages.map((s, i) => {
+          const live = !s.end;
+          const ms = (s.end ?? now) - s.start;
+          return (
+            <li key={`${s.node}-${i}`} className={cn('flex items-center gap-2', live ? 'text-ink-100' : 'text-ink-400')}>
+              {live ? (
+                <span className="size-1.5 shrink-0 animate-pulse rounded-full" style={{ background: accent }} />
+              ) : (
+                <Check className="size-3 shrink-0 text-ink-500" />
+              )}
+              <span className="min-w-0 flex-1 truncate font-sans text-[11.5px]" title={s.label}>
+                {s.label}
+              </span>
+              {s.max ? <span className="shrink-0 text-ink-500">{s.value}/{s.max}</span> : null}
+              <span className="w-14 shrink-0 text-right">{live || ms >= 50 ? fmtDuration(ms) : ''}</span>
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }
@@ -373,6 +406,7 @@ function StageList({ job, now }: { job: JobState; now: number }) {
 // --------------------------------------------------------------- export dock
 
 function ExportDock({ result, compare, onDenoise }: { result: GenerationResult; compare?: GenerationResult; onDenoise: () => void }) {
+  const profile = useStudio((s) => s.profile);
   const notify = useRuntime((s) => s.notify);
   const setRt = useRuntime((s) => s.set);
   const restore = useStudio((s) => s.restoreFromResult);
@@ -415,9 +449,11 @@ function ExportDock({ result, compare, onDenoise }: { result: GenerationResult; 
         <Download className="size-3.5" /> <span className="max-xl:sr-only">Save</span>
       </Button>
       <UpscaleMenu result={result} />
-      <Button size="sm" variant="ghost" onClick={() => addImageAsH3Reference(img)} title="Add this image as an H3 multi-reference (<Picture N>)">
-        <ImagePlus className="size-3.5" /> <span className="max-xl:sr-only">H3 Ref</span>
-      </Button>
+      {profile === 'h3' && (
+        <Button size="sm" variant="ghost" onClick={() => addImageAsH3Reference(img)} title="Add this image as an H3 multi-reference (<Picture N>)">
+          <ImagePlus className="size-3.5 text-h3" /> <span className="max-xl:sr-only">H3 Ref</span>
+        </Button>
+      )}
       {compare && (
         <IconButton label="Close A/B compare" onClick={() => setRt({ compareId: null })}>
           <X className="size-3.5" />
@@ -436,10 +472,10 @@ function ExportDock({ result, compare, onDenoise }: { result: GenerationResult; 
             </div>
             <button
               type="button"
-              onClick={() => (useRuntime.getState().addToDenoise(denoisePictures([{ ...result, images: [img] }])), onDenoise())}
+              onClick={() => (useRuntime.getState().addToDenoise(denoisePictures([{ ...result, images: [img] }]), { replace: true, manual: false }), onDenoise())}
               className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-white/[0.06]"
             >
-              <Wand2 className="size-3.5 text-ink-400" /> Denoise with Krea 2
+              <Wand2 className="size-3.5 text-k2" /> Denoise with Krea 2
             </button>
             <button
               type="button"

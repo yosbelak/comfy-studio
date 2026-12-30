@@ -12,7 +12,8 @@ import type { ApiPrompt, H3ReferenceSlot, ProfileId } from '@/types/comfy';
 import { newId } from '@/lib/browser';
 import { activeH3References } from '@/lib/pipelines';
 import { browserStorage, useStudio } from '@/store/studio';
-import { cancelJob } from './generation';
+import { cancelJob, generate } from './generation';
+import { useRuntime } from '@/store/studio';
 import {
   buildLmStudioChatPrompt,
   type Captioner,
@@ -34,9 +35,10 @@ export type ExpandMode = 'auto' | 'krea2' | 'h3-t2i' | 'h3-ref';
 export type ResolvedExpandMode = 'krea2' | 'h3-t2i' | 'h3-ref';
 
 export function resolveExpandMode(mode: ExpandMode, profile: ProfileId, activeRefCount: number): ResolvedExpandMode {
-  if (mode !== 'auto') return mode;
-  if (profile === 'h3') return activeRefCount > 0 ? 'h3-ref' : 'h3-t2i';
-  return 'krea2';
+  // Krea 2 has no H3 reference conditioning or H3 T2I pipeline: never leak H3 expand modes while Krea 2 is selected
+  if (profile === 'krea2') return 'krea2';
+  if (mode === 'h3-t2i' || mode === 'h3-ref') return mode;
+  return activeRefCount > 0 ? 'h3-ref' : 'h3-t2i';
 }
 
 const KREA2_RULES =
@@ -159,8 +161,11 @@ export interface ExpandJob {
 
 interface ExpandState {
   seed: string;
+  /** Last Composer prompt automatically pre-filled into `seed`, so opening Expand refreshes cleanly without overwriting manual edits. */
+  lastSyncedPrompt: string;
   result: string;
   mode: ExpandMode;
+  autoGenerate: boolean;
   status: 'idle' | TextWorkStatus;
   error: string;
   startedAt: number;
@@ -170,11 +175,22 @@ interface ExpandState {
 
 export const useExpand = create<ExpandState>()(
   persist(
-    (): ExpandState => ({ seed: '', result: '', mode: 'auto', status: 'idle', error: '', startedAt: 0, queue: [], activeJobId: null }),
+    (): ExpandState => ({
+      seed: '',
+      lastSyncedPrompt: '',
+      result: '',
+      mode: 'auto',
+      autoGenerate: false,
+      status: 'idle',
+      error: '',
+      startedAt: 0,
+      queue: [],
+      activeJobId: null,
+    }),
     {
       name: 'comfy-studio-expand',
       storage: browserStorage,
-      partialize: (s) => ({ seed: s.seed, result: s.result, mode: s.mode }),
+      partialize: (s) => ({ seed: s.seed, result: s.result, mode: s.mode, autoGenerate: s.autoGenerate }),
     },
   ),
 );
@@ -261,12 +277,19 @@ export async function expand(): Promise<void> {
         const err = info.error || (status === 'done' && !cleaned ? 'The model returned no text.' : status === 'interrupted' ? 'Interrupted' : '');
         const finalStatus: TextWorkStatus = status === 'done' && !cleaned ? 'error' : status;
         patchExpandJob(id, { status: finalStatus, result: cleaned || undefined, error: err || undefined });
-        if (useExpand.getState().activeJobId === id) {
+        const isActive = useExpand.getState().activeJobId === id;
+        if (isActive) {
           useExpand.setState(
             finalStatus === 'done'
               ? { result: cleaned, status: 'done', error: '' }
               : { status: finalStatus, error: err },
           );
+        }
+        if (finalStatus === 'done' && cleaned && isActive && useExpand.getState().autoGenerate) {
+          useStudio.getState().setPrompt('positive', cleaned);
+          useExpand.setState({ lastSyncedPrompt: cleaned });
+          useRuntime.getState().notify('info', 'Expanded prompt → Generating…');
+          void generate(1);
         }
       },
     });

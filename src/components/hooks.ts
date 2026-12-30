@@ -46,15 +46,18 @@ export const pastedFiles = ({ clipboardData: d, target }: ClipboardEvent): File[
 
 /** Hands pasted files to `take` while the panel is open. */
 export function usePasteFiles(take: (files: File[]) => void) {
+  const takeRef = { current: take };
+  takeRef.current = take;
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const files = pastedFiles(e);
       if (!files.length) return;
       e.preventDefault();
-      take(files);
+      takeRef.current(files);
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 }
 
@@ -81,15 +84,18 @@ async function filesIn(item: FileSystemEntry | File | null): Promise<File[]> {
 
 /** While `active`, Esc runs `close` instead of cancelling the renders. An open menu, dialog or name field gets the key first. */
 export function useEscape(active: boolean, close: () => void) {
+  const closeRef = { current: close };
+  closeRef.current = close;
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       e.preventDefault();
-      close();
+      closeRef.current();
     };
     // on document: after the menus' own handlers, before the global Esc on window
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
 }

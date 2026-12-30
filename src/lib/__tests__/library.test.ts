@@ -52,32 +52,25 @@ describe('full browser storage', () => {
 
 describe('Reuse settings', () => {
   const source = { filename: 'fox.png', subfolder: '', type: 'input' as const };
-  const graphOf = (r = st().buildRequest()) => {
+  const graphOf = (r = st().buildRequest('denoise')) => {
     const { save: _save, ...graph } = buildPrompt(r, 1).prompt;
     return graph;
   };
 
-  it('brings back the source picture of an image-to-image result', () => {
-    useStudio.setState({ positive: 'in snow', img2img: { enabled: true, image: source, denoise: 0.35, autoCaption: true, caption: 'a fox' } });
-    const made = result('i2i');
-    useStudio.setState(useStudio.getInitialState());
-    st().restoreFromResult(made);
-    expect(graphOf()).toEqual(graphOf(made.request));
-  });
-
-  it('shows the caption as the prompt of a Denoise result, and Generate makes the same image', () => {
+  it('restores a Denoise result into positive prompt + Denoise target without secretly hijacking Generate', async () => {
     useStudio.setState({ img2img: { enabled: false, image: source, denoise: 0.35, autoCaption: true, caption: 'a fox' } });
     const made = result('denoised', { request: st().buildRequest('denoise') });
     useStudio.setState({ ...useStudio.getInitialState(), positive: 'text I typed' });
     st().restoreFromResult(made);
+    await Promise.resolve();
     expect(st().positive).toBe('a fox');
+    expect(st().buildRequest().img2img).toBeUndefined();
+    expect(useRuntime.getState().denoiseList).toEqual([{ image: source, prompt: 'a fox' }]);
     expect(graphOf()).toEqual(graphOf(made.request));
   });
 
-  it('turns image-to-image off for a text-to-image result', () => {
-    const made = result('t2i');
+  it('keeps image-to-image off for normal Generate even if persisted state had enabled: true', () => {
     useStudio.setState({ img2img: { enabled: true, image: source, denoise: 0.35, autoCaption: true, caption: 'a fox' } });
-    st().restoreFromResult(made);
     expect(st().buildRequest().img2img).toBeUndefined();
   });
 });

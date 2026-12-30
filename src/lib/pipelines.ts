@@ -90,8 +90,8 @@ function h3Template(r: GenerationRequest): ApiPrompt {
 
 export function composePositive(r: GenerationRequest): string {
   const parts = [r.positive.trim()];
-  // image-to-image: the auto caption describes the picture, the typed prompt adds to it
-  if (r.profile === 'krea2' && r.img2img?.autoCaption && r.img2img.caption) parts.unshift(r.img2img.caption.trim());
+  // image-to-image: the image's caption always leads when present, and any typed prompt adds to it
+  if (r.profile === 'krea2' && r.img2img?.caption?.trim()) parts.unshift(r.img2img.caption.trim());
   if (r.profile === 'krea2' && r.krea2.stylePreset) parts.push(KREA2_STYLES[r.krea2.stylePreset].suffix);
   return parts.filter(Boolean).join(', ');
 }

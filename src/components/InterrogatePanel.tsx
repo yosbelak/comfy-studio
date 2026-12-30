@@ -1,8 +1,9 @@
-import { ClipboardPaste, Copy, ImagePlus, RefreshCw, ScanText, Undo2, Wand2, X } from 'lucide-react';
+import { ClipboardPaste, Copy, Image as ImageIcon, ImagePlus, Play, RefreshCw, ScanText, Undo2, Wand2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { copyText } from '@/lib/browser';
 import { cn } from '@/lib/cn';
-import { Thumb } from './Thumb';
 import { estimateTokens } from '@/lib/text';
+import { generate } from '@/services/generation';
 import {
   cancelInterrogateJob,
   captionerLabel,
@@ -20,9 +21,10 @@ import {
   useInterrogate,
 } from '@/services/interrogate';
 import { useRuntime, useStudio } from '@/store/studio';
-import { useCombo, usePasteFiles } from './hooks';
-import { Button, FieldLabel, Section } from './ui/primitives';
-import { copyText } from '@/lib/browser';
+import type { ImageRef } from '@/types/comfy';
+import { PROFILE_META, useCombo, usePasteFiles } from './hooks';
+import { Thumb } from './Thumb';
+import { Button, FieldLabel, Section, Toggle } from './ui/primitives';
 
 export interface WorkQueueItem {
   id: string;
@@ -119,7 +121,7 @@ export function WorkQueueList({
   );
 }
 
-/** Model choice as a grid of radio cards (ComfyUI text-encoder files). */
+/** Model choice as a grid of radio cards (ComfyUI text-encoder files + LM Studio VLMs). */
 export function ModelRadios({ label, hint, models, active, disabled, onPick }: { label: string; hint?: string; models: string[]; active?: string | null; disabled?: boolean; onPick: (m: string) => void }) {
   return (
     <div>
@@ -130,6 +132,7 @@ export function ModelRadios({ label, hint, models, active, disabled, onPick }: {
           return (
             <button
               key={m}
+              type="button"
               role="radio"
               aria-checked={on}
               title={m}
@@ -150,26 +153,36 @@ export function ModelRadios({ label, hint, models, active, disabled, onPick }: {
   );
 }
 
+const refKey = (r: ImageRef | null | undefined) => (r ? `${r.type}/${r.subfolder}/${r.filename}` : '');
+
 /**
- * Captions a dropped, browsed or pasted image right away; the image on the canvas is offered with a button.
+ * Interrogate / prompt-enhance panel:
+ * - Pre-fills the current canvas image by default when opened (without overwriting an explicit upload).
+ * - Supports "Auto-generate when done" PLUS one-click "Use & Generate" once caption/modify completes.
  */
-export function InterrogatePanel({ onUse }: { onUse: () => void }) {
-  const { ref, status, task, caption, previous, error, startedAt, captioner, qwen38Available, queue, activeJobId, setCaption } = useInterrogate();
+export function InterrogatePanel({ onUse, onGenerate }: { onUse: () => void; onGenerate?: () => void }) {
+  const { ref, manualRef, autoGenerate, status, task, caption, previous, error, startedAt, captioner, qwen38Available, cache, queue, activeJobId, setCaption } = useInterrogate();
+  const profile = useStudio((s) => s.profile);
+  const engineShort = PROFILE_META[profile].short;
   const clips = useCombo('CLIPLoader', 'clip_name');
   const models = useMemo(() => interrogatorOptions(clips, qwen38Available).map((c) => c.clip_name), [clips, qwen38Available]);
   const active = useMemo(() => pickCaptioner(clips, captioner, qwen38Available)?.clip_name, [clips, captioner, qwen38Available]);
   const runningTag = active && isLmStudioModel(active) ? ` (${captionerLabel(active)})` : '';
+
   useEffect(() => {
     void refreshQwen38Status();
   }, []);
+
   const [change, setChange] = useState('');
   const working = status === 'running' || status === 'queued';
   const activeQueueCount = queue.filter((j) => j.status === 'queued' || j.status === 'running').length;
   const ready = !!caption.trim();
+
   const history = useStudio((s) => s.history);
   const setPrompt = useStudio((s) => s.setPrompt);
   const positive = useStudio((s) => s.positive);
   const selectedId = useRuntime((s) => s.selectedId);
+  const offline = useRuntime((s) => s.connection !== 'open');
   const notify = useRuntime((s) => s.notify);
   const file = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
@@ -178,10 +191,27 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
   const selected = history.find((h) => h.id === selectedId) ?? history[0];
   const selectedImg = selected?.images[0];
 
-  // picking a filmstrip image only selects it (user's call, 2026-11-26); captioning it is a button
-  const key = (r: { subfolder: string; filename: string } | null | undefined) => (r ? `${r.subfolder}/${r.filename}` : '');
-  const canvasIsNew = !!selectedImg && key(selectedImg) !== key(ref);
+  // Pre-fill the current canvas image whenever Interrogate opens without an explicit manual image
+  useEffect(() => {
+    if (!selectedImg || working) return;
+    if (!ref || (!manualRef && refKey(selectedImg) !== refKey(ref))) {
+      const cached = active ? cache[`${active}|${refKey(selectedImg)}`] : undefined;
+      useInterrogate.setState({
+        ref: selectedImg,
+        manualRef: false,
+        status: cached ? 'done' : 'idle',
+        caption: cached ?? '',
+        previous: '',
+        error: '',
+        activeJobId: null,
+      });
+    }
+  }, [selectedImg, ref, manualRef, working, active, cache]);
 
+  const isCanvasImg = !!(ref && selectedImg && refKey(ref) === refKey(selectedImg));
+  const canvasIsDifferent = !!(selectedImg && refKey(selectedImg) !== refKey(ref));
+
+  const pick = (f?: File | null) => f && f.type.startsWith('image/') && void interrogateFile(f);
   usePasteFiles((files) => pick(files.find((f) => f.type.startsWith('image/'))));
 
   useEffect(() => {
@@ -190,22 +220,59 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
     return () => clearInterval(t);
   }, [working]);
 
-  const pick = (f?: File | null) => f && f.type.startsWith('image/') && void interrogateFile(f);
   const chooseModel = (name: string) => {
-    useInterrogate.setState({ captioner: name });
-    if (ref) void interrogate(ref);
+    const cached = ref ? cache[`${name}|${refKey(ref)}`] : undefined;
+    useInterrogate.setState({
+      captioner: name,
+      ...(!working && cached !== undefined ? { caption: cached, status: 'done', error: '' } : {}),
+    });
   };
+
+  const selectCanvasImage = () => {
+    if (!selectedImg) return;
+    const cached = active ? cache[`${active}|${refKey(selectedImg)}`] : undefined;
+    useInterrogate.setState({
+      ref: selectedImg,
+      manualRef: false,
+      status: cached ? 'done' : 'idle',
+      caption: cached ?? '',
+      previous: '',
+      error: '',
+      activeJobId: null,
+    });
+  };
+
   const applyChange = () => change.trim() && ready && void modifyCaption(change);
+
   const use = (append: boolean) => {
     setPrompt('positive', append && positive.trim() ? `${positive.trim()}\n\n${caption}` : caption);
     notify('info', append ? 'Caption appended to the prompt' : 'Caption set as the prompt');
     onUse();
   };
 
+  const useAndGenerate = () => {
+    if (!ready || offline) return;
+    setPrompt('positive', caption);
+    onGenerate?.();
+    onUse();
+    void generate(1);
+  };
+
   return (
-    <Section title="Interrogate image" className="border-b-0">
+    <Section
+      title="Interrogate & Modify"
+      className="border-b-0"
+      right={
+        isCanvasImg ? (
+          <span className="rounded-full border border-white/15 bg-white/[0.06] px-2 py-0.5 font-mono text-[10px] text-ink-200">
+            Canvas image
+          </span>
+        ) : undefined
+      }
+    >
       <div className="space-y-3">
         <button
+          type="button"
           onClick={() => file.current?.click()}
           onDragOver={(e) => (e.preventDefault(), setOver(true))}
           onDragLeave={() => setOver(false)}
@@ -229,14 +296,37 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
           )}
         </button>
         <input ref={file} type="file" accept="image/*" hidden onChange={(e) => (pick(e.target.files?.[0]), (e.target.value = ''))} />
-        <p className="flex items-center gap-1.5 text-[11.5px] text-ink-500">
-          <ClipboardPaste className="size-3" /> Ctrl+V pastes an image.
-        </p>
-        {canvasIsNew && (
-          <Button size="sm" variant="outline" onClick={() => void interrogate(selectedImg)}>
-            <ScanText className="size-3.5" /> {activeQueueCount > 0 ? 'Queue canvas image' : 'Caption the canvas image'}
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {ref && (
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!active || offline}
+              onClick={() => void interrogate(ref, ready)}
+            >
+              {ready ? <RefreshCw className="size-3.5" /> : <ScanText className="size-3.5" />}
+              {activeQueueCount > 0 ? 'Queue caption' : ready ? 'Re-read image' : isCanvasImg ? 'Caption this image' : 'Caption image'}
+            </Button>
+          )}
+          {canvasIsDifferent && (
+            <Button size="sm" variant="outline" onClick={selectCanvasImage} title="Target the current canvas image">
+              <ImageIcon className="size-3.5" /> This canvas
+            </Button>
+          )}
+          <Button size="sm" variant="ghost" onClick={() => file.current?.click()}>
+            <ImagePlus className="size-3.5" /> Browse
           </Button>
-        )}
+          <span className="ml-auto flex items-center gap-1 text-[11px] text-ink-500 max-sm:hidden">
+            <ClipboardPaste className="size-3" /> Ctrl+V
+          </span>
+        </div>
+
+        <Toggle
+          checked={autoGenerate}
+          onChange={(v) => useInterrogate.setState({ autoGenerate: v })}
+          label={`Auto-generate (${engineShort}) when done`}
+        />
 
         {models.length > 1 && <ModelRadios label="Interrogator" hint="bigger = more detail, slower" models={models} active={active} onPick={chooseModel} />}
 
@@ -262,8 +352,8 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
             <textarea
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
-              rows={9}
-              placeholder={working ? '' : 'The prompt for the picked image appears here. You can also type or paste any prompt to modify it.'}
+              rows={8}
+              placeholder={working ? '' : 'Click Caption above (or drop/paste an image) to read its prompt, or type any prompt here to modify it below.'}
               className="block w-full resize-y rounded-lg border border-ink-700 bg-ink-950 px-3 py-2.5 text-[13px] leading-relaxed text-ink-100 outline-none placeholder:text-ink-500 focus:border-ink-500"
             />
             {working && <div className="shimmer pointer-events-none absolute inset-0 overflow-hidden rounded-lg" />}
@@ -293,18 +383,24 @@ export function InterrogatePanel({ onUse }: { onUse: () => void }) {
           </div>
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
-          <Button variant="primary" size="sm" disabled={!ready} onClick={() => use(false)}>
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <button
+            type="button"
+            disabled={!ready || offline}
+            onClick={useAndGenerate}
+            style={{ background: PROFILE_META[profile].color }}
+            className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md px-3 text-[12px] font-semibold text-ink-950 transition-all hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40 pointer-coarse:h-9"
+          >
+            <Play className="size-3 fill-current" /> Use &amp; Generate · {engineShort}
+          </button>
+          <Button size="sm" disabled={!ready} onClick={() => use(false)}>
             Use as prompt
           </Button>
-          <Button size="sm" disabled={!ready} onClick={() => use(true)}>
+          <Button size="sm" variant="ghost" disabled={!ready} onClick={() => use(true)}>
             Append
           </Button>
           <Button size="sm" variant="ghost" disabled={!caption} onClick={() => copyText(caption)}>
             <Copy className="size-3.5" /> Copy
-          </Button>
-          <Button size="sm" variant="ghost" disabled={!ref} onClick={() => ref && void interrogate(ref, true)}>
-            <RefreshCw className="size-3.5" /> {activeQueueCount > 0 ? 'Queue again' : 'Re-run'}
           </Button>
         </div>
       </div>

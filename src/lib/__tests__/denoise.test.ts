@@ -10,6 +10,7 @@ vi.hoisted(() => {
   });
 });
 import { droppedFiles, pastedFiles } from '@/components/hooks';
+import { denoisePictures } from '@/components/DenoisePanel';
 import { useStudio } from '@/store/studio';
 
 describe('Denoise tool request', () => {
@@ -35,6 +36,22 @@ describe('Denoise tool request', () => {
     expect(r.profile).toBe('h3');
     expect(r.positive).toBe('a prompt for H3');
     expect(r.img2img).toBeUndefined();
+  });
+
+  it('denoisePictures clears old generation prompts (like H3 <Picture 1> tags) so Denoise always reads image captions visually first', () => {
+    const pics = denoisePictures([
+      {
+        id: '1',
+        promptId: 'p1',
+        images: [image],
+        profile: 'h3',
+        badge: 'H3-REF',
+        createdAt: 0,
+        durationMs: 1000,
+        request: { ...useStudio.getState().buildRequest(), positive: 'The man in <Picture 1> is <Subject 1>.' },
+      },
+    ]);
+    expect(pics).toEqual([{ image, prompt: '' }]);
   });
 });
 

@@ -259,8 +259,17 @@ export const useStudio = create<StudioState>()(
       restoreFromResult: (r) =>
         set((s) => {
           const i2i = r.request.img2img;
-          // made without a typed prompt (Denoise): show the picture's caption as the prompt, and don't add it a second time
-          const captionOnly = !r.request.positive.trim() && i2i?.autoCaption && i2i.caption;
+          // made without a typed prompt (Denoise): show the picture's caption as the prompt, and load the source image into Denoise without hijacking Generate
+          const captionOnly = !r.request.positive.trim() && i2i?.caption;
+          if (i2i?.image) {
+            queueMicrotask(() =>
+              useRuntime.getState().set({
+                denoiseList: [{ image: i2i.image!, prompt: i2i.caption || '' }],
+                denoiseManual: true,
+                denoiseSent: 0,
+              }),
+            );
+          }
           return r.request.profile in s.sampling
             ? {
                 profile: r.request.profile,
@@ -275,7 +284,9 @@ export const useStudio = create<StudioState>()(
                 // merged: entries made before an engine (or a field) existed don't carry its settings
                 krea2: { ...s.krea2, ...r.request.krea2 },
                 h3: { ...s.h3, ...r.request.h3, references: r.request.h3?.references ?? [] },
-                ...(r.request.profile === 'krea2' ? { img2img: i2i ? { ...i2i, enabled: true, autoCaption: i2i.autoCaption && !captionOnly } : { ...s.img2img, enabled: false } } : {}),
+                ...(r.request.profile === 'krea2'
+                  ? { img2img: i2i ? { ...i2i, enabled: false, autoCaption: true } : { ...s.img2img, enabled: false, autoCaption: true } }
+                  : {}),
               }
             : {};
         }),
@@ -322,7 +333,7 @@ export const useStudio = create<StudioState>()(
           loras: s.loras[profile],
           krea2: s.krea2,
           h3: s.h3,
-          img2img: s.img2img.image && (denoise || (s.profile === 'krea2' && s.img2img.enabled)) ? s.img2img : undefined,
+          img2img: denoise && s.img2img.image ? { ...s.img2img, autoCaption: true } : undefined,
           refineLoras: !denoise && s.profile === 'h3' && s.h3.refine ? s.loras.krea2 : undefined,
           filenamePrefix: s.filenamePrefix,
         });
@@ -330,8 +341,8 @@ export const useStudio = create<StudioState>()(
     }),
     {
       name: 'comfy-studio',
-      // v7 dropped MOSS/Standard, v9 added Kandinsky SR on H3, v10 removed Realism Pro, v11 added H3 multi-reference, v12 made H3 sizes real and the library smaller
-      version: 12,
+      // v7 dropped MOSS/Standard, v9 added Kandinsky SR on H3, v10 removed Realism Pro, v11 added H3 multi-reference, v12 made H3 sizes real, v13 forces Denoise auto-caption & stops hidden Generate img2img hijacking
+      version: 13,
       migrate: (persisted, from) => {
         const p = persisted as Record<string, any>;
         // v6: 4 MP became the default target size; the old Krea 2 default size moves up with it
@@ -386,6 +397,9 @@ export const useStudio = create<StudioState>()(
           if (p.sampling?.h3?.width) p.sampling.h3 = engineSize('h3', p.sampling.h3);
           p.history = trimLibrary(p.history ?? []);
         }
+        if (from < 13) {
+          if (p.img2img) p.img2img = { ...p.img2img, enabled: false, autoCaption: true };
+        }
         return p as StudioState;
       },
       storage: browserStorage,
@@ -410,6 +424,9 @@ export interface JobState {
   lastStepAt?: number;
   error?: string;
   kind: 'generate' | 'upscale' | 'interrogate' | 'modify' | 'expand';
+  /** Engine / pipeline badge (e.g. K2-TURBO, H3-REF-SR, K2-I2I, KANDINSKY-SR) for instant visual identity while running. */
+  badge?: string;
+  profile?: ProfileId;
   /** every step ComfyUI ran so far, for the detailed progress panel */
   stages?: Stage[];
   /** steps ComfyUI reused from the previous run (models already loaded, same prompt...) */
@@ -431,12 +448,15 @@ export interface RuntimeState {
   toast: { kind: 'info' | 'error'; text: string; at: number } | null;
   /** uploads to the Denoise tool still to come */
   denoiseAdding: number;
-  /** the pictures in the Denoise tool, how many of a started run are handled so far, and how many the finished run sent */
+  /** the pictures in the Denoise tool, whether the user explicitly chose/uploaded a list, how many of a started run are handled so far, and how many the finished run sent */
   denoiseList: DenoisePicture[];
+  denoiseManual: boolean;
+  denoiseCleared: boolean;
   denoiseProgress: { done: number; total: number } | null;
   denoiseSent: number;
-  /** add to the list; after a run this starts a new one */
-  addToDenoise: (pictures: DenoisePicture[]) => void;
+  /** add to the list (marks list as manual); pass `replace: true` to replace the list cleanly */
+  addToDenoise: (pictures: DenoisePicture[], opts?: { replace?: boolean; manual?: boolean }) => void;
+  updateDenoisePrompt: (imageKey: string, prompt: string) => void;
   /** the Library is in Select mode */
   librarySelect: boolean;
   set: (patch: Partial<RuntimeState>) => void;
@@ -458,12 +478,23 @@ export const useRuntime = create<RuntimeState>()((set) => ({
   toast: null,
   denoiseAdding: 0,
   denoiseList: [],
+  denoiseManual: false,
+  denoiseCleared: false,
   denoiseProgress: null,
   denoiseSent: 0,
-  addToDenoise: (pictures) =>
+  addToDenoise: (pictures, opts) =>
+    set((s) => {
+      const base = opts?.replace || s.denoiseSent > 0 ? [] : s.denoiseList;
+      return {
+        denoiseSent: 0,
+        denoiseCleared: false,
+        denoiseManual: opts?.manual ?? true,
+        denoiseList: [...new Map([...base, ...pictures].map((p) => [`${p.image.type}/${p.image.subfolder}/${p.image.filename}`, p])).values()],
+      };
+    }),
+  updateDenoisePrompt: (imageKey, prompt) =>
     set((s) => ({
-      denoiseSent: 0,
-      denoiseList: [...new Map([...(s.denoiseSent ? [] : s.denoiseList), ...pictures].map((p) => [`${p.image.type}/${p.image.subfolder}/${p.image.filename}`, p])).values()],
+      denoiseList: s.denoiseList.map((p) => (`${p.image.type}/${p.image.subfolder}/${p.image.filename}` === imageKey ? { ...p, prompt } : p)),
     })),
   librarySelect: false,
   set: (patch) => set(patch),

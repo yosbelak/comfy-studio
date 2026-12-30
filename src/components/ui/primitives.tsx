@@ -3,7 +3,7 @@ import * as RSlider from '@radix-ui/react-slider';
 import * as RSwitch from '@radix-ui/react-switch';
 import * as RTooltip from '@radix-ui/react-tooltip';
 import { Check, ChevronDown, Search } from 'lucide-react';
-import { useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 
 // ----------------------------------------------------------------- layout
@@ -16,6 +16,7 @@ export function Section({
   children,
   className,
   defaultOpen = true,
+  autoOpen = false,
 }: {
   title: ReactNode;
   right?: ReactNode;
@@ -23,8 +24,13 @@ export function Section({
   children: ReactNode;
   className?: string;
   defaultOpen?: boolean;
+  /** Automatically opens the section when this transitions to true (e.g. first reference or LoRA added elsewhere). */
+  autoOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  useEffect(() => {
+    if (autoOpen) setOpen(true);
+  }, [autoOpen]);
   return (
     <section className={cn('border-b border-white/[0.06] px-4 py-3', className)}>
       <div className={cn('flex min-h-6 items-center justify-between gap-2', open && 'mb-2.5')}>

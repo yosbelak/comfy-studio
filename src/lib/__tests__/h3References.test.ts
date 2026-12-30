@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { activeH3References, buildPrompt, profileBadge } from '@/lib/pipelines';
+import { addImageAsH3Reference, uploadH3References } from '@/components/H3References';
 import { BUILTIN_PRESETS } from '@/lib/presets';
 import { describeNode } from '@/lib/stages';
 import type { H3ReferenceSlot } from '@/types/comfy';
@@ -134,5 +135,18 @@ describe('H3 multi-reference + Kandinsky ImageSR 2.0', () => {
     // Remove single reference
     useStudio.getState().removeH3Reference(firstId);
     expect(useStudio.getState().h3.references).toHaveLength(1);
+  });
+
+  it('ignores reference additions and never switches engine away when Krea 2 is selected', async () => {
+    const st = useStudio.getState();
+    st.clearH3References();
+    st.setProfile('krea2');
+    addImageAsH3Reference(refA.image);
+    expect(useStudio.getState().profile).toBe('krea2');
+    expect(useStudio.getState().h3.references).toEqual([]);
+    const added = await uploadH3References([new File(['a'], 'ref.png', { type: 'image/png' })]);
+    expect(added).toBe(0);
+    expect(useStudio.getState().profile).toBe('krea2');
+    expect(useStudio.getState().h3.references).toEqual([]);
   });
 });

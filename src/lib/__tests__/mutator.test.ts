@@ -74,8 +74,10 @@ describe('buildPrompt', () => {
     expect(String(prompt.pos.inputs.text)).toMatch(/^a woman on a beach, a red fox, cinematic film still/);
     expect(modelChain(prompt, 'sampler').filter((c) => c.startsWith('Lora'))).toHaveLength(3);
     expect(String(prompt.save.inputs.filename_prefix)).toMatch(/\/K2-I2I$/);
-    // without auto caption the typed prompt is used as is
-    const plain = buildPrompt({ ...base, profile: 'krea2', img2img: { ...img2img, autoCaption: false } }, 5).prompt;
+    // always uses the caption when present, and falls back to typed prompt when caption is empty
+    const stillCaptioned = buildPrompt({ ...base, profile: 'krea2', img2img: { ...img2img, autoCaption: false } }, 5).prompt;
+    expect(String(stillCaptioned.pos.inputs.text)).toMatch(/^a woman on a beach, a red fox/);
+    const plain = buildPrompt({ ...base, profile: 'krea2', img2img: { ...img2img, caption: '' } }, 5).prompt;
     expect(String(plain.pos.inputs.text)).toMatch(/^a red fox/);
   });
 

@@ -100,37 +100,21 @@ describe('page reload', () => {
   });
 });
 
-describe('automatic caption', () => {
-  const picture = (filename: string) => ({ enabled: true, image: { filename, subfolder: '', type: 'input' as const }, denoise: 0.5, autoCaption: true, caption: '' });
-  // a ComfyUI with every node, but no local caption model: captions are queued through the LM Studio node
-  beforeEach(() => s.rt().set({ objectInfo: new Proxy({ StudioLMStudioChat: {} }, { has: () => true }) as never }));
-  /** answer the caption run that was queued first */
-  const caption = async (text: string) => {
-    await vi.advanceTimersByTimeAsync(0);
-    const id = ids()[0];
-    send('executed', { prompt_id: id, node: 'out', output: { text: [text] } });
-    send('execution_success', { prompt_id: id, timestamp: 1 });
-  };
+describe('job engine badges & non-hijacked Generate', () => {
+  it('attaches K2 / H3 engine badges to queued jobs and never hijacks Generate with Denoise img2img', async () => {
+    s.studio.setState({
+      profile: 'krea2',
+      img2img: { enabled: true, image: { filename: 'fox.png', subfolder: '', type: 'input' }, denoise: 0.5, autoCaption: true, caption: 'a fox' },
+    });
+    await s.generate(1);
+    const [k2Id] = ids();
+    expect(s.job(k2Id)).toMatchObject({ badge: 'K2-TURBO', profile: 'krea2' });
+    expect(server.queued[0].prompt.i2i_load).toBeUndefined();
 
-  it('goes with the picture and settings Generate was pressed with', async () => {
-    s.studio.setState({ img2img: picture('fox.png') });
-    const run = s.generate(1);
-    s.studio.setState({ img2img: picture('car.png'), positive: 'something else' });
-    await caption('a fox');
-    await run;
-    const { prompt } = server.queued[1];
-    expect(prompt.i2i_load.inputs.image).toBe('fox.png [input]');
-    expect(prompt.pos.inputs.text).toBe('a fox, a cat');
-    expect(s.studio.getState().img2img.caption).toBe('');
-  });
-
-  it('is written once for a batch and used by every run', async () => {
-    s.studio.setState({ img2img: picture('fox.png') });
-    const run = s.generateBatch(['in snow', 'at night']);
-    await caption('a fox');
-    expect(await run).toBe(2);
-    expect(server.queued.slice(1).map((q) => q.prompt.pos.inputs.text)).toEqual(['a fox, in snow', 'a fox, at night']);
-    expect(s.studio.getState().img2img.caption).toBe('a fox');
+    s.studio.getState().setProfile('h3');
+    await s.generate(1);
+    const [, h3Id] = ids();
+    expect(s.job(h3Id)).toMatchObject({ badge: 'H3-IMG', profile: 'h3' });
   });
 });
 
@@ -200,10 +184,13 @@ describe('mass denoise', () => {
     expect(s.job(id).status).toBe('interrupted');
   });
 
-  it('writes no prompts when that is switched off', async () => {
+  it('always visually reads captions first even if autoCaption was false in old state', async () => {
     s.studio.getState().updateImg2Img({ autoCaption: false });
-    expect(await s.denoiseAll([upload('fox.png'), mine])).toBe(2);
-    expect(server.queued.map((q) => q.prompt.pos.inputs.text)).toEqual(['', '']);
+    const run = s.denoiseAll([upload('fox.png'), mine]);
+    await vi.advanceTimersByTimeAsync(0);
+    answer(ids()[0], 'a fresh visual fox caption');
+    expect(await run).toBe(2);
+    expect(server.queued.slice(1).map((q) => q.prompt.pos.inputs.text)).toEqual(['a fresh visual fox caption', 'a house']);
   });
 
   it('starts a new list with the first picture added after a run', async () => {
@@ -265,7 +252,7 @@ describe('mass denoise', () => {
       nodes(installed);
       s.studio.getState().updateImg2Img({ enabled: true, image: mine.image, caption: 'a house' });
       await s.generate(1);
-      expect(server.queued[0].prompt.i2i_load).toBeDefined();
+      expect(server.queued[0].prompt.i2i_load).toBeUndefined();
       expect(server.queued[0].prompt.sr_upscale).toBeUndefined();
     });
 
@@ -282,6 +269,38 @@ describe('mass denoise', () => {
     s.rt().addToDenoise([mine, upload('fox.png')]);
     s.rt().addToDenoise([upload('fox.png'), upload('car.png')]);
     expect(s.rt().denoiseList.map((p) => p.image.filename)).toEqual(['mine.png', 'fox.png', 'car.png']);
+  });
+});
+
+describe('auto-generate from Expand and Interrogate', () => {
+  beforeEach(() => s.rt().set({ objectInfo: new Proxy({ StudioLMStudioChat: {} }, { has: () => true }) as never }));
+  const answerText = (id: string, text: string) => {
+    send('executed', { prompt_id: id, node: 'out', output: { text: [text] } });
+    send('execution_success', { prompt_id: id, timestamp: 1 });
+  };
+
+  it('auto-queues a render when Expand finishes with autoGenerate enabled', async () => {
+    const { expand, useExpand } = await import('@/services/expand');
+    useExpand.setState({ seed: 'a rainy cafe', autoGenerate: true });
+    await expand();
+    expect(server.queued).toHaveLength(1);
+    answerText(ids()[0], 'A warm neon cafe in the rain at dusk.');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(s.studio.getState().positive).toBe('A warm neon cafe in the rain at dusk.');
+    expect(server.queued).toHaveLength(2);
+    expect(server.queued[1].prompt.pos.inputs.text).toBe('A warm neon cafe in the rain at dusk.');
+  });
+
+  it('auto-queues a render when Interrogate finishes with autoGenerate enabled', async () => {
+    const { interrogate, useInterrogate } = await import('@/services/interrogate');
+    useInterrogate.setState({ autoGenerate: true, cache: {} });
+    await interrogate(image('portrait.png'));
+    expect(server.queued).toHaveLength(1);
+    answerText(ids()[0], 'A close-up portrait of a woman in golden light.');
+    await vi.advanceTimersByTimeAsync(10);
+    expect(s.studio.getState().positive).toBe('A close-up portrait of a woman in golden light.');
+    expect(server.queued).toHaveLength(2);
+    expect(server.queued[1].prompt.pos.inputs.text).toBe('A close-up portrait of a woman in golden light.');
   });
 });
 

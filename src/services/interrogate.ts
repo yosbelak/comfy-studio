@@ -6,9 +6,9 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { ApiPrompt, ImageRef, InputValue } from '@/types/comfy';
 import { newId } from '@/lib/browser';
-import { browserStorage, useRuntime } from '@/store/studio';
+import { browserStorage, useRuntime, useStudio } from '@/store/studio';
 import { comboOptions, comfy } from './comfyClient';
-import { cancelJob, enqueueTextJob, type TextJobKind } from './generation';
+import { cancelJob, enqueueTextJob, generate, type TextJobKind } from './generation';
 
 export interface Captioner {
   clip_name: string;
@@ -165,6 +165,9 @@ export interface InterrogateJob {
 
 interface InterrogateState {
   ref: ImageRef | null;
+  /** True once the user explicitly uploaded/pasted an image or ran a caption on a chosen image, so opening Interrogate doesn't overwrite it. */
+  manualRef: boolean;
+  autoGenerate: boolean;
   status: 'idle' | TextWorkStatus;
   /** what the active job is doing, for the label */
   task: 'caption' | 'modify';
@@ -190,6 +193,8 @@ export const useInterrogate = create<InterrogateState>()(
   persist(
     (set) => ({
       ref: null,
+      manualRef: false,
+      autoGenerate: false,
       status: 'idle',
       task: 'caption',
       caption: '',
@@ -212,9 +217,9 @@ export const useInterrogate = create<InterrogateState>()(
         if (version < 2) return { captioner: '' };
         const c = String((state as { captioner?: string } | undefined)?.captioner ?? '');
         if (version < 5 && /qwen4|qwen3\.?8/i.test(c)) return { captioner: '' };
-        return { captioner: /qwen4/i.test(c) ? '' : c };
+        return { captioner: /qwen4/i.test(c) ? '' : c, autoGenerate: !!(state as { autoGenerate?: boolean } | undefined)?.autoGenerate };
       },
-      partialize: (s) => ({ captioner: s.captioner }),
+      partialize: (s) => ({ captioner: s.captioner, autoGenerate: s.autoGenerate }),
     },
   ),
 );
@@ -387,7 +392,12 @@ export async function interrogate(ref: ImageRef, force = false): Promise<void> {
   const key = `${c.clip_name}|${refKey(ref)}`;
   const cached = useInterrogate.getState().cache[key];
   if (cached && !force) {
-    useInterrogate.setState({ ref, status: 'done', caption: cached, previous: '', error: '', activeJobId: null });
+    useInterrogate.setState({ ref, manualRef: true, status: 'done', caption: cached, previous: '', error: '', activeJobId: null });
+    if (useInterrogate.getState().autoGenerate) {
+      useStudio.getState().setPrompt('positive', cached);
+      useRuntime.getState().notify('info', 'Caption → Generating…');
+      void generate(1);
+    }
     return;
   }
   const id = newId(8);
@@ -403,6 +413,7 @@ export async function interrogate(ref: ImageRef, force = false): Promise<void> {
   };
   useInterrogate.setState((s) => ({
     ref,
+    manualRef: true,
     status: 'queued',
     task: 'caption',
     error: '',
@@ -428,10 +439,12 @@ export async function interrogate(ref: ImageRef, force = false): Promise<void> {
         const err = info.error || (status === 'done' && !text ? 'The model returned no text.' : status === 'interrupted' ? 'Interrupted' : '');
         const finalStatus: TextWorkStatus = status === 'done' && !text ? 'error' : status;
         patchInterrogateJob(id, { status: finalStatus, text: text || undefined, error: err || undefined });
+        let shouldAutoGen = false;
         useInterrogate.setState((s) => {
           const nextCache = finalStatus === 'done' && text ? { ...s.cache, [key]: text } : s.cache;
           const isCurrent = s.activeJobId === id || (!s.activeJobId && s.ref && refKey(s.ref) === refKey(ref));
           if (!isCurrent) return { cache: nextCache };
+          shouldAutoGen = finalStatus === 'done' && !!text && s.autoGenerate;
           return {
             cache: nextCache,
             ref,
@@ -439,6 +452,11 @@ export async function interrogate(ref: ImageRef, force = false): Promise<void> {
             ...(finalStatus === 'done' ? { caption: text, previous: '', error: '' } : { error: err }),
           };
         });
+        if (shouldAutoGen) {
+          useStudio.getState().setPrompt('positive', text);
+          useRuntime.getState().notify('info', 'Caption → Generating…');
+          void generate(1);
+        }
       },
     });
   } catch (e) {
@@ -499,12 +517,18 @@ export async function modifyCaption(change: string): Promise<void> {
         const err = info.error || (status === 'done' && !text ? 'The model returned no text.' : status === 'interrupted' ? 'Interrupted' : '');
         const finalStatus: TextWorkStatus = status === 'done' && !text ? 'error' : status;
         patchInterrogateJob(id, { status: finalStatus, text: text || undefined, error: err || undefined });
-        if (useInterrogate.getState().activeJobId === id) {
+        const isActive = useInterrogate.getState().activeJobId === id;
+        if (isActive) {
           useInterrogate.setState(
             finalStatus === 'done'
               ? { status: 'done', caption: text, previous: baseCaption, error: '' }
               : { status: finalStatus, error: err },
           );
+        }
+        if (finalStatus === 'done' && text && isActive && useInterrogate.getState().autoGenerate) {
+          useStudio.getState().setPrompt('positive', text);
+          useRuntime.getState().notify('info', 'Modified prompt → Generating…');
+          void generate(1);
         }
       },
     });
