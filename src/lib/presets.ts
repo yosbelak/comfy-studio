@@ -80,11 +80,21 @@ export const BUILTIN_PRESETS: Preset[] = [
   {
     id: 'h3-ref-sr-4mp',
     profile: 'h3',
-    label: 'Reference Lock · H3 → Kandinsky 2x',
-    description: 'Direct H3 multi-reference + Kandinsky 2x SR (no Krea 2 repaint, zero face drift). Best for likenesses without LoRA.',
+    label: 'RefMod / Ref Crisp 4 MP · SR 2x',
+    description: 'Direct H3 RefMod/reference + Kandinsky 2x SR (no Krea 2 repaint, zero face drift). Best for likenesses.',
     tags: ['~26 s', '4 MP', 'H3', 'SR 2x · c5'],
     sampling: { steps: 6, cfg: 1, sampler: 'sa_solver', scheduler: 'sgm_uniform', shift: 0, kitchenAttention: false },
     h3: { refine: false, kandinskySr: true, srScale: '2x', srCreativity: 5, downsizeEnabled: true, downsizeMp: 4 },
+    megapixels: 4,
+  },
+  {
+    id: 'h3-ref-sr-16mp',
+    profile: 'h3',
+    label: 'RefMod Master 16 MP · SR 2x',
+    description: 'Direct H3 RefMod + native 16 MP Kandinsky 2x at creativity 4 — zero Krea 2 drift, print-grade detail.',
+    tags: ['~26 s', '16 MP', 'H3', 'SR 2x · c4'],
+    sampling: { steps: 6, cfg: 1, sampler: 'sa_solver', scheduler: 'sgm_uniform', shift: 0, kitchenAttention: false },
+    h3: { refine: false, kandinskySr: true, srScale: '2x', srCreativity: 4, downsizeEnabled: false },
     megapixels: 4,
   },
   {

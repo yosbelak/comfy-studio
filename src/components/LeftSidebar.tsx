@@ -1,7 +1,7 @@
 import { Bookmark, Check, Image, Plus, Trash2, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { cn } from '@/lib/cn';
-import { KREA2_STYLES } from '@/lib/pipelines';
+import { activeH3RefMods, KREA2_STYLES } from '@/lib/pipelines';
 import { BUILTIN_PRESETS, type Preset } from '@/lib/presets';
 import { useRuntime, useStudio } from '@/store/studio';
 import type { Krea2Style, ProfileId } from '@/types/comfy';
@@ -365,6 +365,7 @@ export function PresetList() {
   const presets: Preset[] = [...BUILTIN_PRESETS, ...userPresets].filter((p) => p.profile === profile);
   const accent = PROFILE_META[profile].color;
   const activePreset = presets.find((p) => presetMatches(p, state));
+  const hasActiveRefMods = profile === 'h3' && activeH3RefMods(state.h3.refMods).length > 0;
 
   return (
     <Section
@@ -422,7 +423,19 @@ export function PresetList() {
                     {!p.builtin && <Bookmark className="size-3 shrink-0 text-accent" />}
                     <span className="truncate">{p.label}</span>
                   </span>
-                  {active && <Check className="size-3.5 shrink-0" style={{ color: accent }} />}
+                  <span className="flex shrink-0 items-center gap-1">
+                    {hasActiveRefMods && (
+                      <span
+                        className={cn(
+                          'rounded px-1.5 py-px font-mono text-[9.5px]',
+                          p.h3?.refine ? 'bg-amber-400/15 text-amber-300' : 'bg-h3/18 text-h3',
+                        )}
+                      >
+                        {p.h3?.refine ? 'K2 refine' : 'RefMod-safe'}
+                      </span>
+                    )}
+                    {active && <Check className="size-3.5 shrink-0" style={{ color: accent }} />}
+                  </span>
                 </div>
                 <span className="mt-0.5 block line-clamp-1 text-[11px] text-ink-400">{p.description}</span>
               </button>

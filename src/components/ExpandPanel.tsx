@@ -25,7 +25,7 @@ import { useRuntime, useStudio } from '@/store/studio';
 import { H3ReferencesManager } from './H3References';
 import { PROFILE_META, useCombo } from './hooks';
 import { ModelRadios, WorkQueueList } from './InterrogatePanel';
-import { guardH3Generate } from './RefModConflict';
+import { guardH3Generate, H3RefModRefineBanner } from './RefModConflict';
 import { insertRefModTag, RefModThumb } from './RefModsPanel';
 import { Button, FieldLabel, Section, Segmented, Toggle } from './ui/primitives';
 
@@ -212,6 +212,7 @@ export function ExpandPanel({ onUse, onGenerate, onOpenRefMods }: { onUse: () =>
             )}
 
             <H3ReferencesManager compact />
+            <H3RefModRefineBanner />
           </div>
         )}
 

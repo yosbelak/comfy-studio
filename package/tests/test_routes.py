@@ -52,10 +52,13 @@ async def main():
         assert r.status == 200 and "<div id=\"root\">" in html, r.status
         assert r.headers.get("Cache-Control") == "no-cache"
         assets = os.listdir(os.path.join(HERE, "dist", "assets"))
+        entry_hits = 0
         for name in assets:
-            assert f"./assets/{name}" in html, name
+            if f"./assets/{name}" in html:
+                entry_hits += 1
             r = await client.get(f"/studio/assets/{name}")
             assert r.status == 200, (name, r.status)
+        assert entry_hits >= 2, (entry_hits, assets)
         r = await client.get("/studio/favicon.svg")
         assert r.status == 200
         r = await client.get("/studio/../__init__.py")
@@ -176,7 +179,38 @@ async def main():
         staged = await r.json()
         assert staged["name"] == "wonyoung" and staged["count"] == 3 and os.path.isdir(staged["stageDir"])
         assert len(os.listdir(staged["stageDir"])) == 3
-    print(f"ok: /studio/ serves index + {len(assets)} assets + /studio/llm/*")
+
+        # Set custom RefMod cover from an existing output image
+        r = await client.post("/studio/refmod/cover", json={"name": "Asa", "image": {"filename": "a.png", "subfolder": "sub", "type": "output"}})
+        assert r.status == 200, await r.text()
+        assert os.path.isfile(os.path.join(refmods_dir, "Asa.webp"))
+
+        # Cross-device disk output scanner (/studio/outputs) with PNG embedded studio metadata
+        from PIL.PngImagePlugin import PngInfo
+        studio_out = os.path.join(TMP, "output", "studio", "2026-12-31")
+        os.makedirs(studio_out, exist_ok=True)
+        pnginfo = PngInfo()
+        pnginfo.add_text("studio", json.dumps({"profile": "h3", "positive": "A lantern portrait in rain", "h3": {"refMods": [{"name": "Asa", "label": "Asa", "enabled": True}]}}))
+        Image.new("RGB", (1024, 1536), (120, 60, 40)).save(os.path.join(studio_out, "H3-MOD-SR_00001_.png"), pnginfo=pnginfo)
+        r = await client.get("/studio/outputs", params={"prefix": "studio", "limit": "20"})
+        assert r.status == 200, await r.text()
+        out_data = await r.json()
+        assert out_data["total"] == 1 and out_data["items"][0]["badge"] == "H3-MOD-SR", out_data
+        assert "lantern" in out_data["items"][0]["prompt"] and out_data["items"][0]["refMods"] == ["Asa"], out_data
+        r = await client.get("/studio/outputs", params={"prefix": "studio", "q": "lantern"})
+        assert (await r.json())["total"] == 1
+        r = await client.get("/studio/outputs", params={"prefix": "studio", "q": "nomatch_xyz"})
+        assert (await r.json())["total"] == 0
+
+        # Thumbnail cache pruning enforces max_files cleanly
+        for k in range(5):
+            p = os.path.join(mod.THUMB_DIR, f"old_{k}.webp")
+            with open(p, "wb") as fp_w:
+                fp_w.write(b"x" * 128)
+            os.utime(p, (1000 + k, 1000 + k))
+        pruned = mod._prune_thumb_cache(max_files=2, max_bytes=10_000_000)
+        assert pruned >= 3 and len([f for f in os.listdir(mod.THUMB_DIR) if f.endswith(".webp")]) == 2
+    print(f"ok: /studio/ serves index + {len(assets)} assets + /studio/llm/* + /studio/refmods* + /studio/outputs")
 
 
 asyncio.run(main())

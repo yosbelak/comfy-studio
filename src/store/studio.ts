@@ -537,6 +537,8 @@ export interface JobState {
   /** Engine / pipeline badge (e.g. K2-TURBO, H3-REF-SR, K2-I2I, KANDINSKY-SR) for instant visual identity while running. */
   badge?: string;
   profile?: ProfileId;
+  /** Short snippet of the prompt or task label for the Queue Inspector popover. */
+  promptPreview?: string;
   /** every step ComfyUI ran so far, for the detailed progress panel */
   stages?: Stage[];
   /** steps ComfyUI reused from the previous run (models already loaded, same prompt...) */
@@ -552,7 +554,11 @@ export interface RuntimeState {
   activePromptId: string | null;
   previewUrl: string | null;
   selectedId: string | null;
+  /** Active image index inside a multi-image batch result (`result.images[selectedImageIdx]`). */
+  selectedImageIdx: number;
   compareId: string | null;
+  /** Keep current canvas zoom & pan offset when stepping through history images. */
+  lockZoom: boolean;
   /** canvas follows the live render; false once the user picks an image, true again on Generate */
   followLive: boolean;
   toast: { kind: 'info' | 'error'; text: string; at: number } | null;
@@ -583,7 +589,9 @@ export const useRuntime = create<RuntimeState>()((set) => ({
   activePromptId: null,
   previewUrl: null,
   selectedId: null,
+  selectedImageIdx: 0,
   compareId: null,
+  lockZoom: false,
   followLive: true,
   toast: null,
   denoiseAdding: 0,
@@ -607,7 +615,13 @@ export const useRuntime = create<RuntimeState>()((set) => ({
       denoiseList: s.denoiseList.map((p) => (`${p.image.type}/${p.image.subfolder}/${p.image.filename}` === imageKey ? { ...p, prompt } : p)),
     })),
   librarySelect: false,
-  set: (patch) => set(patch),
+  set: (patch) =>
+    set((s) => ({
+      ...patch,
+      ...(patch.selectedId !== undefined && patch.selectedId !== s.selectedId && patch.selectedImageIdx === undefined
+        ? { selectedImageIdx: 0 }
+        : {}),
+    })),
   patchJob: (promptId, patch) =>
     set((s) => {
       const cur = s.jobs[promptId];
@@ -628,6 +642,13 @@ export const onHistoryPromptSync = (fn: (prompt: string) => void) => {
 /** Best available prompt text for a history entry (positive prompt, or Denoise's visual caption). */
 export const resultPrompt = (r: GenerationResult): string =>
   r.request.positive.trim() || r.request.img2img?.caption?.trim() || '';
+
+/**
+ * Library/canvas entries for the Denoise tool: always start with `prompt: ''` so every image
+ * is visually captioned first by the VLM captioner (cached) instead of reusing old prompts or H3 <Picture N> tags.
+ */
+export const denoisePictures = (results: GenerationResult[]): DenoisePicture[] =>
+  results.flatMap((r) => r.images.map((image) => ({ image, prompt: '' })));
 
 /**
  * Explicit user selection of a history image (history strip click, arrow-key step, or Library open):

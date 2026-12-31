@@ -8,7 +8,7 @@ import path from 'node:path';
 // rejects loopback requests whose Origin differs from Host, so the Origin header is
 // stripped on the way through (HTTP and WebSocket). /__desktop answers 404 there, as in any browser:
 // without it Vite would send index.html and the page would take itself for the desktop app.
-const COMFY_ROUTES = ['/prompt', '/queue', '/history', '/interrupt', '/object_info', '/view', '/upload', '/system_stats', '/free', '/ws', '/studio/thumb', '/studio/llm', '/__desktop'];
+const COMFY_ROUTES = ['/prompt', '/queue', '/history', '/interrupt', '/object_info', '/view', '/upload', '/system_stats', '/free', '/ws', '/studio/thumb', '/studio/llm', '/studio/refmods', '/studio/refmod', '/studio/outputs', '/refmods', '/__desktop'];
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
@@ -31,7 +31,7 @@ export default defineConfig(({ mode }) => {
     // relative asset URLs so the same build works at / (dev) and at ComfyUI's /studio/
     base: './',
     plugins: [react(), tailwindcss()],
-    resolve: { alias: { '@': path.resolve(__dirname, 'src') } },
+    resolve: { alias: { '@': path.resolve(import.meta.dirname, 'src') } },
     server: { port: 5190, strictPort: true, proxy },
     preview: { port: 5190, proxy },
   };

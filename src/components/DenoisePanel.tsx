@@ -5,8 +5,8 @@ import { dimsForAspect } from '@/lib/text';
 import { comfy } from '@/services/comfyClient';
 import { cancelAll, denoiseAll, denoiseMaxMp } from '@/services/generation';
 import { captionerLabel, captionFor, interrogatorOptions, pickCaptioner, refreshQwen38Status, useInterrogate } from '@/services/interrogate';
-import { useRuntime, useStudio } from '@/store/studio';
-import type { DenoisePicture, GenerationResult, ImageRef } from '@/types/comfy';
+import { denoisePictures, useRuntime, useStudio } from '@/store/studio';
+import type { DenoisePicture, ImageRef } from '@/types/comfy';
 import { droppedFiles, useCombo, usePasteFiles } from './hooks';
 import { ModelRadios } from './InterrogatePanel';
 import { DenoiseRefModBanner, guardDenoiseRun } from './RefModConflict';
@@ -16,12 +16,7 @@ import { Button, FieldLabel, IconButton, Section, SliderField, Toggle } from './
 
 const imgKey = (r: ImageRef) => `${r.type}/${r.subfolder}/${r.filename}`;
 
-/**
- * Library/canvas entries for the Denoise tool: always start with `prompt: ''` so every image
- * is visually captioned first by the VLM captioner (cached) instead of reusing old prompts or H3 <Picture N> tags.
- */
-export const denoisePictures = (results: GenerationResult[]): DenoisePicture[] =>
-  results.flatMap((r) => r.images.map((image) => ({ image, prompt: '' })));
+export { denoisePictures };
 
 const count = (n: number) => `${n} image${n === 1 ? '' : 's'}`;
 

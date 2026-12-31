@@ -25,9 +25,10 @@ vi.hoisted(() => {
   });
 });
 
-const { useStudio } = await import('@/store/studio');
+const { useRuntime, useStudio } = await import('@/store/studio');
 const { useRefModInH3 } = await import('@/components/RefModsPanel');
 const { guardDenoiseRun, guardH3Generate, useConflictGuard } = await import('@/components/RefModConflict');
+const { markRefModUsed, refModThumbUrl, toggleFavoriteRefMod, useRefModLibrary } = await import('@/services/refmods');
 
 const modA: H3RefModSlot = {
   id: 'm1',
@@ -487,5 +488,23 @@ describe('H3 RefMods pipeline, state, creation, and Expand sync', () => {
     useConflictGuard.setState({ suppressDenoiseConfirm: true, pending: null });
     guardDenoiseRun([{ image: modOutImg, prompt: '' }], () => denoiseRan++);
     expect(denoiseRan).toBe(1);
+  });
+
+  it('tracks RefMod favorites, recent timestamps, cover cache-busting, and runtime batch index reset', () => {
+    useRefModLibrary.setState({ favorites: [], recentUsed: {}, coverEpoch: {} });
+    toggleFavoriteRefMod('sylvia');
+    expect(useRefModLibrary.getState().favorites).toEqual(['sylvia']);
+    toggleFavoriteRefMod('sylvia');
+    expect(useRefModLibrary.getState().favorites).toEqual([]);
+
+    markRefModUsed('yena');
+    expect(useRefModLibrary.getState().recentUsed.yena).toBeGreaterThan(0);
+    expect(refModThumbUrl('yena', 'refmod', undefined, 280, 123456)).toContain('t=123456');
+
+    // Runtime selectedImageIdx resets to 0 whenever selectedId changes, while lockZoom toggles independently
+    useRuntime.getState().set({ selectedId: 'a', selectedImageIdx: 2, lockZoom: true });
+    expect(useRuntime.getState()).toMatchObject({ selectedId: 'a', selectedImageIdx: 2, lockZoom: true });
+    useRuntime.getState().set({ selectedId: 'b' });
+    expect(useRuntime.getState()).toMatchObject({ selectedId: 'b', selectedImageIdx: 0, lockZoom: true });
   });
 });

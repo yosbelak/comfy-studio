@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import struct
+import time
 from pathlib import Path
 
 import folder_paths
@@ -50,9 +51,53 @@ async def studio_index(request):
 
 # Small cached thumbnails for the filmstrip, gallery, and RefMod cards.
 THUMB_DIR = os.path.join(folder_paths.get_user_directory(), "studio_thumbs")
+THUMB_MAX_FILES = 2500
+THUMB_MAX_BYTES = 256 * 1024 * 1024
+THUMB_PRUNE_EVERY = 64
+THUMB_PRUNE_INTERVAL = 300.0
+_thumb_writes = 0
+_last_thumb_prune = 0.0
+
+
+def _prune_thumb_cache(max_files: int = THUMB_MAX_FILES, max_bytes: int = THUMB_MAX_BYTES) -> int:
+    """Remove oldest cached WebP thumbnails whenever count or total byte size exceeds limits."""
+    if not os.path.isdir(THUMB_DIR):
+        return 0
+    entries: list[tuple[float, int, str]] = []
+    total_bytes = 0
+    try:
+        with os.scandir(THUMB_DIR) as it:
+            for de in it:
+                if not de.is_file() or not de.name.endswith(".webp"):
+                    continue
+                try:
+                    st = de.stat()
+                except OSError:
+                    continue
+                entries.append((st.st_mtime, st.st_size, de.path))
+                total_bytes += st.st_size
+    except OSError:
+        return 0
+    if len(entries) <= max_files and total_bytes <= max_bytes:
+        return 0
+    entries.sort(key=lambda x: x[0])  # oldest first
+    removed = 0
+    remaining = len(entries)
+    for _, sz, p in entries:
+        if remaining <= max_files and total_bytes <= max_bytes:
+            break
+        try:
+            os.remove(p)
+            removed += 1
+            remaining -= 1
+            total_bytes -= sz
+        except OSError:
+            pass
+    return removed
 
 
 def _make_thumb(src, out, size):
+    global _thumb_writes, _last_thumb_prune
     os.makedirs(THUMB_DIR, exist_ok=True)
     with Image.open(src) as im:
         im.draft("RGB", (size, size))  # JPEG decodes straight at a reduced scale
@@ -61,6 +106,12 @@ def _make_thumb(src, out, size):
         tmp = out + ".tmp"
         im.save(tmp, "WEBP", quality=80)
         os.replace(tmp, out)
+    _thumb_writes += 1
+    now = time.monotonic()
+    if _thumb_writes >= THUMB_PRUNE_EVERY or (now - _last_thumb_prune) >= THUMB_PRUNE_INTERVAL:
+        _thumb_writes = 0
+        _last_thumb_prune = now
+        _prune_thumb_cache()
 
 
 async def _serve_cached_thumb(path: str, size: int) -> web.FileResponse:
@@ -492,6 +543,246 @@ async def studio_stage_dataset(request):
         "stageDir": stage_dir,
         "count": staged_count,
     })
+
+
+def _save_refmod_cover(src_path: str, dst_webp: str) -> None:
+    with Image.open(src_path) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        im.thumbnail((768, 768), Image.LANCZOS)
+        tmp = dst_webp + ".tmp"
+        im.save(tmp, "WEBP", quality=86)
+        os.replace(tmp, dst_webp)
+
+
+@routes.post("/studio/refmod/cover")
+async def studio_refmod_cover(request):
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"error": "Invalid JSON body"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"error": "JSON body must be an object"}, status=400)
+
+    name = str(body.get("name") or "").strip()
+    image = body.get("image")
+    if not name or not isinstance(image, dict) or not image.get("filename"):
+        return web.json_response({"error": "name and image are required"}, status=400)
+
+    stem = _find_refmod_stem(name)
+    if not stem:
+        return web.json_response({"error": f"RefMod not found: {name}"}, status=404)
+
+    src_path = _resolve_comfy_file(
+        str(image.get("type") or "output"),
+        str(image.get("subfolder") or ""),
+        str(image.get("filename") or ""),
+    )
+    dst_webp = stem + ".webp"
+    try:
+        await asyncio.get_running_loop().run_in_executor(None, _save_refmod_cover, src_path, dst_webp)
+    except Exception as e:
+        return web.json_response({"error": str(e)}, status=400)
+
+    return web.json_response({"ok": True, "name": name, "cover": os.path.basename(dst_webp)})
+
+
+# ---------------------------------------------------------------------------
+# Cross-device disk output browser (/studio/outputs)
+# ---------------------------------------------------------------------------
+
+_BADGE_FROM_NAME_RE = re.compile(
+    r"^((?:K2-(?:TURBO|RAW|I2I(?:-SR)?)|H3-(?:IMG|K2|REF|MOD|REF-MOD)(?:-K2)?(?:-SR)?|KANDINSKY-SR|UPSCALE))(?:_|\b)",
+    re.IGNORECASE,
+)
+
+
+def _extract_output_meta(path: str, filename: str) -> dict:
+    """Fast header/metadata peek for a saved output image (PNG studio/prompt chunks or JPEG EXIF)."""
+    width = 0
+    height = 0
+    prompt_text = ""
+    badge = ""
+    profile = ""
+    refmods: list[str] = []
+
+    m = _BADGE_FROM_NAME_RE.match(filename)
+    if m:
+        badge = m.group(1).upper()
+        profile = "krea2" if badge.startswith("K2") else "h3" if badge.startswith("H3") else ""
+
+    try:
+        with Image.open(path) as im:
+            width, height = im.size
+            info = im.info or {}
+            # 1. Comfy Studio embedded request metadata (PNG extra_pnginfo)
+            raw_studio = info.get("studio")
+            if isinstance(raw_studio, str) and raw_studio.startswith("{"):
+                try:
+                    st_data = json.loads(raw_studio)
+                    if isinstance(st_data, dict):
+                        prompt_text = str(st_data.get("positive") or st_data.get("img2img", {}).get("caption") or "").strip()
+                        if st_data.get("profile") in ("krea2", "h3"):
+                            profile = st_data["profile"]
+                        for rm in (st_data.get("h3") or {}).get("refMods") or []:
+                            if isinstance(rm, dict) and rm.get("enabled") and rm.get("name"):
+                                refmods.append(str(rm.get("label") or str(rm["name"]).split("/")[-1]))
+                except Exception:
+                    pass
+
+            # 2. Standard ComfyUI PNG `prompt` JSON graph fallback
+            if not prompt_text and isinstance(info.get("prompt"), str):
+                try:
+                    pg = json.loads(info["prompt"])
+                    if isinstance(pg, dict):
+                        for node in pg.values():
+                            if not isinstance(node, dict):
+                                continue
+                            ct = node.get("class_type", "")
+                            inp = node.get("inputs") or {}
+                            if ct in ("MiniMaxH3ImageConditioning", "MiniMaxH3RefModTextEncode") and isinstance(inp.get("prompt"), str) and inp["prompt"].strip():
+                                prompt_text = inp["prompt"].strip()
+                                profile = profile or "h3"
+                                break
+                            if ct == "CLIPTextEncode" and isinstance(inp.get("text"), str) and inp["text"].strip():
+                                title = str((node.get("_meta") or {}).get("title") or "").lower()
+                                if "negative" not in title:
+                                    prompt_text = inp["text"].strip()
+                                    break
+                except Exception:
+                    pass
+
+            # 3. JPEG EXIF UserComment / ImageDescription (SaveImageDSLRExif writes ComfyUI JSON here)
+            if not prompt_text:
+                try:
+                    exif = im.getexif()
+                    if exif:
+                        candidates = [exif.get(270)]
+                        exif_ifd = exif.get_ifd(0x8769)
+                        if exif_ifd:
+                            candidates.append(exif_ifd.get(37510))
+                        for raw in candidates:
+                            if isinstance(raw, bytes):
+                                raw = raw.removeprefix(b"ASCII\x00\x00\x00").removeprefix(b"UNICODE\x00").decode("utf-8", errors="ignore")
+                            if not isinstance(raw, str) or not raw.strip():
+                                continue
+                            s = raw.strip()
+                            if s.startswith("{"):
+                                try:
+                                    parsed = json.loads(s)
+                                    if isinstance(parsed, dict):
+                                        if isinstance(parsed.get("studio"), dict):
+                                            st_d = parsed["studio"]
+                                            prompt_text = str(st_d.get("positive") or (st_d.get("img2img") or {}).get("caption") or "").strip()
+                                            if st_d.get("profile") in ("krea2", "h3"):
+                                                profile = st_d["profile"]
+                                        elif isinstance(parsed.get("positive"), str):
+                                            prompt_text = parsed["positive"].strip()
+                                        if prompt_text:
+                                            break
+                                except Exception:
+                                    pass
+                            elif len(s) > 4 and not s.startswith("ComfyUI"):
+                                prompt_text = s
+                                break
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    return {
+        "width": width,
+        "height": height,
+        "badge": badge or "OUTPUT",
+        "profile": profile or ("h3" if badge.startswith("H3") else "krea2"),
+        "prompt": prompt_text[:1000],
+        "refMods": refmods,
+    }
+
+
+def _scan_disk_outputs(prefix: str, query: str, offset: int, limit: int) -> dict:
+    out_root = folder_paths.get_directory_by_type("output")
+    if not out_root or not os.path.isdir(out_root):
+        return {"items": [], "total": 0, "offset": offset, "limit": limit, "hasMore": False}
+    out_root = os.path.abspath(out_root)
+
+    scan_dir = out_root
+    if prefix and prefix != "all":
+        clean_prefix = prefix.strip().replace("\\", "/").strip("/")
+        if clean_prefix and ".." not in clean_prefix.split("/"):
+            cand = os.path.abspath(os.path.join(out_root, clean_prefix))
+            try:
+                if os.path.commonpath([cand, out_root]) == out_root and os.path.isdir(cand):
+                    scan_dir = cand
+            except ValueError:
+                pass
+
+    files: list[tuple[float, int, str, str, str]] = []
+    for root, subdirs, fnames in os.walk(scan_dir):
+        subdirs[:] = [s for s in subdirs if not s.startswith(".") and s not in SKIP_SUBDIRS]
+        rel_sub = os.path.relpath(root, out_root).replace("\\", "/")
+        if rel_sub == ".":
+            rel_sub = ""
+        for fn in fnames:
+            if not _is_clean_image_name(fn):
+                continue
+            full = os.path.join(root, fn)
+            try:
+                st = os.stat(full)
+            except OSError:
+                continue
+            files.append((st.st_mtime, st.st_size, full, rel_sub, fn))
+
+    files.sort(key=lambda x: x[0], reverse=True)
+    q_low = (query or "").strip().lower()
+
+    if not q_low:
+        total = len(files)
+        page = files[offset : offset + limit]
+        items = []
+        for mtime, sz, full, sub, fn in page:
+            meta = _extract_output_meta(full, fn)
+            items.append({
+                "filename": fn,
+                "subfolder": sub,
+                "type": "output",
+                "mtime": int(mtime * 1000),
+                "size": sz,
+                **meta,
+            })
+        return {"items": items, "total": total, "offset": offset, "limit": limit, "hasMore": offset + len(items) < total}
+
+    # With search query: cap deep metadata scan to newest 600 files so LAN requests stay fast
+    matched = []
+    for mtime, sz, full, sub, fn in files[:600]:
+        hay_fast = f"{sub}/{fn}".lower()
+        meta = _extract_output_meta(full, fn)
+        hay_full = f"{hay_fast} {meta['badge']} {meta['prompt']} {' '.join(meta['refMods'])}".lower()
+        if q_low in hay_full:
+            matched.append({
+                "filename": fn,
+                "subfolder": sub,
+                "type": "output",
+                "mtime": int(mtime * 1000),
+                "size": sz,
+                **meta,
+            })
+    total = len(matched)
+    page_items = matched[offset : offset + limit]
+    return {"items": page_items, "total": total, "offset": offset, "limit": limit, "hasMore": offset + len(page_items) < total}
+
+
+@routes.get("/studio/outputs")
+async def studio_outputs(request):
+    q = request.rel_url.query
+    prefix = (q.get("prefix") or "studio").strip()
+    query = (q.get("q") or "").strip()
+    try:
+        offset = max(0, int(q.get("offset", "0")))
+        limit = min(200, max(1, int(q.get("limit", "60"))))
+    except ValueError:
+        raise web.HTTPBadRequest(text="bad offset/limit")
+    data = await asyncio.get_running_loop().run_in_executor(None, _scan_disk_outputs, prefix, query, offset, limit)
+    return web.json_response(data)
 
 
 @routes.get("/studio/llm/status")

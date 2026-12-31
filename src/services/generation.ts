@@ -57,7 +57,7 @@ function track<T extends JobEvent>(type: T, fn: (d: Extract<WsMessage, { type: T
 
 // Renders waiting in ComfyUI also live in the tab's sessionStorage, one key each, so a page reload can pick them up again.
 const RUN_KEY = 'comfy-studio.run.';
-type SavedRun = Pick<PendingMeta, 'request' | 'prompt' | 'images' | 'kind'> & Pick<JobState, 'queuedAt' | 'startedAt' | 'badge' | 'profile'>;
+type SavedRun = Pick<PendingMeta, 'request' | 'prompt' | 'images' | 'kind'> & Pick<JobState, 'queuedAt' | 'startedAt' | 'badge' | 'profile' | 'promptPreview'>;
 
 function saveRun(promptId: string) {
   const meta = pending.get(promptId);
@@ -73,6 +73,7 @@ function saveRun(promptId: string) {
     startedAt: job.startedAt,
     badge: job.badge,
     profile: job.profile,
+    promptPreview: job.promptPreview,
   };
   try {
     sessionStorage.setItem(RUN_KEY + promptId, JSON.stringify(run));
@@ -95,9 +96,9 @@ function restoreRuns() {
     const ids = Array.from({ length: sessionStorage.length }, (_, i) => sessionStorage.key(i)!).filter((k) => k.startsWith(RUN_KEY)).map((k) => k.slice(RUN_KEY.length));
     for (const id of ids) {
       if (pending.has(id)) continue;
-      const { queuedAt, startedAt, badge, profile, ...meta } = JSON.parse(sessionStorage.getItem(RUN_KEY + id)!) as SavedRun;
+      const { queuedAt, startedAt, badge, profile, promptPreview, ...meta } = JSON.parse(sessionStorage.getItem(RUN_KEY + id)!) as SavedRun;
       pending.set(id, meta);
-      jobs[id] = { promptId: id, status: startedAt ? 'running' : 'queued', queuedAt, startedAt, value: 0, max: 0, kind: meta.kind, badge, profile };
+      jobs[id] = { promptId: id, status: startedAt ? 'running' : 'queued', queuedAt, startedAt, value: 0, max: 0, kind: meta.kind, badge, profile, promptPreview };
     }
   } catch {
     // storage blocked: nothing to restore
@@ -296,10 +297,15 @@ async function enqueue(graph: ApiPrompt, request: GenerationRequest | null, kind
   const prompt = withDslrExif(graph);
   const badge = kind === 'upscale' ? (prompt.sr_upscale ? 'KANDINSKY-SR' : 'UPSCALE') : request ? profileBadge(request) : undefined;
   const profile = request?.profile;
+  const rawPreview = request?.positive.trim() || request?.img2img?.caption?.trim() || (kind === 'upscale' ? 'Upscale canvas image' : '');
+  const promptPreview = rawPreview ? rawPreview.slice(0, 96) : undefined;
   const res = await comfy.queuePrompt(prompt, { extra_data: { preview_method: 'auto', extra_pnginfo: request ? { studio: request } : {} } });
   pending.set(res.prompt_id, { request, prompt, images: [], kind });
   useRuntime.setState((s) => ({
-    jobs: { ...s.jobs, [res.prompt_id]: { promptId: res.prompt_id, status: 'queued', queuedAt: Date.now(), value: 0, max: 0, kind, badge, profile } },
+    jobs: {
+      ...s.jobs,
+      [res.prompt_id]: { promptId: res.prompt_id, status: 'queued', queuedAt: Date.now(), value: 0, max: 0, kind, badge, profile, promptPreview },
+    },
   }));
   saveRun(res.prompt_id);
   const missed = early.get(res.prompt_id);
@@ -546,6 +552,18 @@ export async function cancelJob(promptId: string): Promise<void> {
     } else if (job.status === 'running') {
       await comfy.interrupt(promptId);
     }
+  } catch (e) {
+    useRuntime.getState().notify('error', (e as Error).message);
+  }
+}
+
+/** Interrupt only the currently running job, keeping all remaining queued jobs intact. */
+export async function interruptRunning(): Promise<void> {
+  const { jobs } = useRuntime.getState();
+  const running = Object.values(jobs).find((j) => j.status === 'running');
+  if (!running) return;
+  try {
+    await comfy.interrupt(running.promptId);
   } catch (e) {
     useRuntime.getState().notify('error', (e as Error).message);
   }

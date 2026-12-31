@@ -2,7 +2,10 @@ import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, us
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import {
+  Camera,
   Check,
+  ChevronDown,
+  ChevronUp,
   Database,
   Eye,
   EyeOff,
@@ -13,8 +16,10 @@ import {
   Plus,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Sparkles,
   Square,
+  Star,
   Trash2,
   User,
   X,
@@ -28,8 +33,11 @@ import {
   buildRefModFromFiles,
   buildRefModsFromDatasets,
   DEFAULT_DATASETS_DIR,
+  markRefModUsed,
   refreshRefModLibrary,
   refModThumbUrl,
+  setRefModCoverFromImage,
+  toggleFavoriteRefMod,
   useRefModLibrary,
   type RefModLibraryItem,
 } from '@/services/refmods';
@@ -67,6 +75,7 @@ export function useRefModInH3(item: Pick<RefModLibraryItem, 'name' | 'kind'>, op
       return;
     }
     st.addH3RefMod(item.name, { kind: item.kind });
+    markRefModUsed(item.name);
     if (st.profile !== 'h3') st.setProfile('h3');
     const total = (useStudio.getState().h3.refMods ?? []).length;
     useRuntime.getState().notify('info', total > 1 ? `Stacked "${label}" (${total} active)` : `Selected RefMod "${label}" for H3 Image`);
@@ -77,6 +86,7 @@ export function useRefModInH3(item: Pick<RefModLibraryItem, 'name' | 'kind'>, op
   const wasSole = before.length === 1 && before[0].name === item.name;
   st.selectH3RefMod(item.name, { kind: item.kind });
   if (!wasSole) {
+    markRefModUsed(item.name);
     if (st.profile !== 'h3') st.setProfile('h3');
     useRuntime.getState().notify('info', `Selected RefMod "${label}" for H3 Image`);
   }
@@ -102,7 +112,8 @@ export function RefModThumb({
   className?: string;
 }) {
   const [failed, setFailed] = useState(false);
-  const src = refModThumbUrl(name, source, datasetsDir, size);
+  const rev = useRefModLibrary((s) => (source === 'refmod' ? s.coverEpoch[name] : undefined));
+  const src = refModThumbUrl(name, source, datasetsDir, size, rev);
   useEffect(() => setFailed(false), [src]);
   const display = name.split('/').pop() ?? name;
 
@@ -263,6 +274,11 @@ function RefModSlotRow({
   const update = useStudio((s) => s.updateH3RefMod);
   const toggle = useStudio((s) => s.toggleH3RefMod);
   const remove = useStudio((s) => s.removeH3RefMod);
+  const history = useStudio((s) => s.history);
+  const selectedId = useRuntime((s) => s.selectedId);
+  const selectedImageIdx = useRuntime((s) => s.selectedImageIdx);
+  const shown = history.find((h) => h.id === selectedId) ?? history[0];
+  const canvasImg = shown?.images[Math.min(selectedImageIdx, Math.max(0, (shown?.images.length ?? 1) - 1))] ?? shown?.images[0];
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: slot.id });
   const display = slot.name.split('/').pop() ?? slot.name;
 
@@ -314,6 +330,15 @@ function RefModSlotRow({
           )}
         </div>
         <div className="flex shrink-0 items-center">
+          {canvasImg && (
+            <IconButton
+              label="Set current canvas image as cover thumbnail"
+              onClick={() => void setRefModCoverFromImage(slot.name, canvasImg)}
+              className="size-6 hover:text-h3"
+            >
+              <Camera className="size-3" />
+            </IconButton>
+          )}
           <IconButton label={slot.enabled ? 'Bypass' : 'Enable'} onClick={() => toggle(slot.id)} className="size-6">
             {slot.enabled ? <Eye className="size-3" /> : <EyeOff className="size-3" />}
           </IconButton>
@@ -417,8 +442,17 @@ export function RefModsPanel() {
 
   const [tab, setTab] = useState<'library' | 'create'>('library');
   const [multiStack, setMultiStack] = useState(false);
+  const [tuneOpen, setTuneOpen] = useState(false);
+  const [favOnly, setFavOnly] = useState(false);
+  const [sortBy, setSortBy] = useState<'alpha' | 'recent' | 'newest'>('alpha');
   const [query, setQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const clearH3RefMods = useStudio((s) => s.clearH3RefMods);
+  const history = useStudio((s) => s.history);
+  const selectedId = useRuntime((s) => s.selectedId);
+  const selectedImageIdx = useRuntime((s) => s.selectedImageIdx);
+  const shown = history.find((h) => h.id === selectedId) ?? history[0];
+  const canvasImg = shown?.images[Math.min(selectedImageIdx, Math.max(0, (shown?.images.length ?? 1) - 1))] ?? shown?.images[0];
 
   const hasRefModNodes = !info || Boolean(info.MiniMaxH3RefModsLoader && info.MiniMaxH3RefModApply);
 
@@ -433,19 +467,28 @@ export function RefModsPanel() {
   };
 
   const activeNames = useMemo(() => new Set(activeSlots.map((m) => m.name)), [activeSlots]);
+  const favSet = useMemo(() => new Set(lib.favorites), [lib.favorites]);
   const missingCount = useMemo(() => lib.datasets.filter((d) => !d.built).length, [lib.datasets]);
 
   const filteredMods = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = lib.refmods.filter((m) => m.kind !== 'audio');
-    if (!q) return list;
-    return list.filter(
-      (m) =>
-        m.name.toLowerCase().includes(q) ||
-        m.description.toLowerCase().includes(q) ||
-        m.concept.toLowerCase().includes(q),
-    );
-  }, [lib.refmods, query]);
+    let list = lib.refmods.filter((m) => m.kind !== 'audio');
+    if (favOnly) list = list.filter((m) => favSet.has(m.name));
+    if (q) {
+      list = list.filter(
+        (m) =>
+          m.name.toLowerCase().includes(q) ||
+          m.description.toLowerCase().includes(q) ||
+          m.concept.toLowerCase().includes(q),
+      );
+    }
+    if (sortBy === 'recent') {
+      list = [...list].sort((a, b) => (lib.recentUsed[b.name] ?? 0) - (lib.recentUsed[a.name] ?? 0) || a.name.localeCompare(b.name));
+    } else if (sortBy === 'newest') {
+      list = [...list].sort((a, b) => (b.mtime ?? 0) - (a.mtime ?? 0) || a.name.localeCompare(b.name));
+    }
+    return list;
+  }, [lib.refmods, lib.recentUsed, favOnly, favSet, sortBy, query]);
 
   return (
     <div className="flex flex-col">
@@ -486,14 +529,58 @@ export function RefModsPanel() {
       </div>
 
       {tab === 'library' ? (
-        <div className="space-y-3.5 px-4 py-3.5">
-          {activeSlots.length > 0 && (
-            <div className="border-b border-white/[0.06] pb-3.5">
-              <H3RefModStack />
+        <div className="space-y-3 px-4 py-3">
+          {/* Compact sticky Active Bar so picking a character never jumps the 100+ card grid down */}
+          <div className="sticky top-0 z-10 -mx-4 border-b border-white/[0.06] bg-[rgb(16_16_19/0.96)] px-4 pb-2.5 pt-0.5 backdrop-blur">
+            <div className="flex min-h-8 items-center justify-between gap-2">
+              {activeSlots.length > 0 ? (
+                <>
+                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                    <div className="flex -space-x-1.5">
+                      {activeSlots.slice(0, 3).map((m) => (
+                        <RefModThumb key={m.id} name={m.name} source="refmod" datasetsDir={lib.datasetsDir} size={64} className="size-6 rounded-full ring-1 ring-ink-900" />
+                      ))}
+                    </div>
+                    <span className="truncate text-[11.5px] font-medium text-h3">
+                      {activeSlots.length === 1
+                        ? activeSlots[0].label?.trim() || activeSlots[0].name.split('/').pop()
+                        : `${activeSlots.length} stacked`}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setTuneOpen((v) => !v)}
+                      aria-expanded={tuneOpen}
+                      className={cn(
+                        'inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[10.5px] font-medium transition-colors',
+                        tuneOpen ? 'border-h3/55 bg-h3/18 text-h3' : 'border-white/10 text-ink-300 hover:border-white/25 hover:text-ink-100',
+                      )}
+                    >
+                      <SlidersHorizontal className="size-3" />
+                      Tune
+                      {tuneOpen ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
+                    </button>
+                    <IconButton label="Clear active RefMods" onClick={() => (clearH3RefMods(), setTuneOpen(false))} className="size-6 hover:text-danger">
+                      <X className="size-3" />
+                    </IconButton>
+                  </div>
+                </>
+              ) : (
+                <span className="text-[11px] text-ink-500">Pick a character below · auto-switches to H3</span>
+              )}
             </div>
-          )}
 
-          {/* Search + Single/Stack mode + Refresh */}
+            {activeSlots.length > 0 && !tuneOpen && <H3RefModRefineBanner className="mt-2" />}
+
+            {activeSlots.length > 0 && tuneOpen && (
+              <div className="mt-2.5 max-h-[50dvh] overflow-y-auto border-t border-white/[0.06] pt-2.5 pr-0.5">
+                <H3RefModStack />
+              </div>
+            )}
+          </div>
+
+          {/* Search + Favorites / Sort / Single-Stack mode + Refresh */}
           <div className="space-y-2">
             <div className="flex items-center gap-1.5">
               <div className="relative flex-1">
@@ -516,20 +603,40 @@ export function RefModsPanel() {
                   </button>
                 )}
               </div>
+              <button
+                type="button"
+                aria-pressed={favOnly}
+                title={favOnly ? 'Showing favorites only' : 'Filter favorite RefMods'}
+                onClick={() => setFavOnly((v) => !v)}
+                className={cn(
+                  'inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors',
+                  favOnly ? 'border-amber-400/60 bg-amber-400/15 text-amber-300' : 'border-ink-700 text-ink-400 hover:border-ink-500 hover:text-ink-200',
+                )}
+              >
+                <Star className={cn('size-3.5', favOnly && 'fill-current')} />
+                {lib.favorites.length > 0 && <span className="font-mono text-[10px]">{lib.favorites.length}</span>}
+              </button>
               <IconButton label="Refresh RefMods list" onClick={() => void doRefresh()} disabled={refreshing || offline}>
                 <RefreshCw className={cn('size-3.5', (refreshing || lib.loading) && 'animate-spin')} />
               </IconButton>
             </div>
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10.5px] text-ink-500">
-                {multiStack ? 'Click cards to stack multiple' : 'Click switches 1 · + stacks'}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <Segmented<'alpha' | 'recent' | 'newest'>
+                size="sm"
+                value={sortBy}
+                onChange={setSortBy}
+                options={[
+                  { value: 'alpha', label: 'A–Z' },
+                  { value: 'recent', label: 'Recent' },
+                  { value: 'newest', label: 'Newest' },
+                ]}
+              />
               <Segmented<'single' | 'stack'>
                 size="sm"
                 value={multiStack ? 'stack' : 'single'}
                 onChange={(v) => setMultiStack(v === 'stack')}
                 options={[
-                  { value: 'single', label: 'Single' },
+                  { value: 'single', label: '1' },
                   { value: 'stack', label: 'Stack' },
                 ]}
               />
@@ -544,12 +651,19 @@ export function RefModsPanel() {
 
           {filteredMods.length === 0 ? (
             <div className="rounded-xl border border-dashed border-ink-700 bg-ink-950/40 px-4 py-8 text-center text-[12px] text-ink-500">
-              {lib.loading ? 'Scanning models/refmods/…' : query ? 'No RefMods match that search.' : 'No RefMods found in models/refmods/.'}
+              {lib.loading
+                ? 'Scanning models/refmods/…'
+                : favOnly
+                  ? 'No favorite RefMods yet — click the star on any character card.'
+                  : query
+                    ? 'No RefMods match that search.'
+                    : 'No RefMods found in models/refmods/.'}
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-2">
               {filteredMods.map((item) => {
                 const isOn = activeNames.has(item.name);
+                const isFav = favSet.has(item.name);
                 const display = item.name.split('/').pop() ?? item.name;
                 return (
                   <div
@@ -583,6 +697,37 @@ export function RefModsPanel() {
                         </span>
                       </div>
                     </button>
+                    <button
+                      type="button"
+                      aria-label={isFav ? `Unstar ${display}` : `Favorite ${display}`}
+                      title={isFav ? 'Remove from favorites' : 'Favorite RefMod'}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleFavoriteRefMod(item.name);
+                      }}
+                      className={cn(
+                        'absolute left-1.5 top-1.5 flex size-6 items-center justify-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-accent',
+                        isFav
+                          ? 'border-amber-400/70 bg-black/75 text-amber-300'
+                          : 'border-white/20 bg-black/65 text-white/75 opacity-0 hover:text-amber-300 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100',
+                      )}
+                    >
+                      <Star className={cn('size-3', isFav && 'fill-current')} />
+                    </button>
+                    {!item.hasThumb && canvasImg && (
+                      <button
+                        type="button"
+                        aria-label={`Set canvas image as cover for ${display}`}
+                        title="Use current canvas image as cover thumbnail"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void setRefModCoverFromImage(item.name, canvasImg);
+                        }}
+                        className="absolute bottom-9 right-1.5 flex size-6 items-center justify-center rounded-full border border-white/25 bg-black/75 text-white/85 opacity-0 transition-opacity hover:border-h3 hover:text-h3 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
+                      >
+                        <Camera className="size-3" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       aria-label={isOn ? `Remove ${display} from active RefMods` : `Add ${display} to RefMod stack`}

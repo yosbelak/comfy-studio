@@ -1,7 +1,7 @@
 import * as Popover from '@radix-ui/react-popover';
 import * as RTooltip from '@radix-ui/react-tooltip';
 import { Cpu, Image as ImageIcon, Layers, LayoutGrid, PenLine, RefreshCw, ScanText, Settings2, SlidersHorizontal, Sparkles, Trash, Wand2, X } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import {
   browseFolder,
@@ -18,18 +18,24 @@ import {
 import { cancelAll, initGeneration, loadObjectInfo } from '@/services/generation';
 import { useRuntime } from '@/store/studio';
 import { Canvas, ImageActions, type Inset } from './Canvas';
-import { DenoisePanel } from './DenoisePanel';
-import { ExpandPanel } from './ExpandPanel';
 import { Filmstrip } from './Filmstrip';
 import { Composer, type Tool } from './Composer';
-import { Gallery } from './Gallery';
 import { useEscape, useIsMobile, useMediaQuery } from './hooks';
-import { InterrogatePanel } from './InterrogatePanel';
-import { PreferencesPanel } from './PreferencesPanel';
 import { RefModConflictDialogs } from './RefModConflict';
 import { RefModsPanel } from './RefModsPanel';
 import { EnginePills, EngineSettings } from './LeftSidebar';
 import { Button, IconButton, Tip } from './ui/primitives';
+
+// Lazy-loaded secondary views so initial Canvas + Composer load stays lean on LAN & mobile
+const Gallery = lazy(() => import('./Gallery').then((m) => ({ default: m.Gallery })));
+const DenoisePanel = lazy(() => import('./DenoisePanel').then((m) => ({ default: m.DenoisePanel })));
+const InterrogatePanel = lazy(() => import('./InterrogatePanel').then((m) => ({ default: m.InterrogatePanel })));
+const ExpandPanel = lazy(() => import('./ExpandPanel').then((m) => ({ default: m.ExpandPanel })));
+const PreferencesPanel = lazy(() => import('./PreferencesPanel').then((m) => ({ default: m.PreferencesPanel })));
+
+function PanelFallback() {
+  return <div className="flex items-center justify-center p-8 text-[12px] text-ink-500">Loading…</div>;
+}
 
 export default function Studio() {
   useEffect(() => initGeneration(), []);
@@ -77,10 +83,30 @@ function SettingsContent({ onOpenRefMods }: { onOpenRefMods: () => void }) {
 
 function ToolContent({ tool, onLibrary, onGenerate, onOpenRefMods }: { tool: Tool; onLibrary: () => void; onGenerate: () => void; onOpenRefMods: () => void }) {
   if (tool === 'refmods') return <RefModsPanel />;
-  if (tool === 'interrogate') return <InterrogatePanel onUse={() => {}} onGenerate={onGenerate} />;
-  if (tool === 'expand') return <ExpandPanel onUse={() => {}} onGenerate={onGenerate} onOpenRefMods={onOpenRefMods} />;
-  if (tool === 'preferences') return <PreferencesPanel />;
-  if (tool === 'denoise') return <DenoisePanel onLibrary={onLibrary} />;
+  if (tool === 'interrogate')
+    return (
+      <Suspense fallback={<PanelFallback />}>
+        <InterrogatePanel onUse={() => {}} onGenerate={onGenerate} />
+      </Suspense>
+    );
+  if (tool === 'expand')
+    return (
+      <Suspense fallback={<PanelFallback />}>
+        <ExpandPanel onUse={() => {}} onGenerate={onGenerate} onOpenRefMods={onOpenRefMods} />
+      </Suspense>
+    );
+  if (tool === 'preferences')
+    return (
+      <Suspense fallback={<PanelFallback />}>
+        <PreferencesPanel />
+      </Suspense>
+    );
+  if (tool === 'denoise')
+    return (
+      <Suspense fallback={<PanelFallback />}>
+        <DenoisePanel onLibrary={onLibrary} />
+      </Suspense>
+    );
   return <SettingsContent onOpenRefMods={onOpenRefMods} />;
 }
 
@@ -139,6 +165,7 @@ function DesktopShell({
     }
   };
   const openDenoise = () => (setPrefsOpen(false), setTool('denoise'), setView('canvas'));
+  const openInterrogate = () => (setPrefsOpen(false), setTool('interrogate'), setView('canvas'));
   /** pick pictures for Denoise; a card that floats over the library would hide half of it */
   const openLibrary = () => {
     useRuntime.getState().set({ librarySelect: true });
@@ -160,7 +187,13 @@ function DesktopShell({
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden">
       <div className="absolute inset-0 flex">
-        {view === 'canvas' ? <Canvas inset={inset} actions={false} onDenoise={openDenoise} /> : <Gallery inset={inset} onOpen={() => setView('canvas')} onDenoise={openDenoise} />}
+        {view === 'canvas' ? (
+          <Canvas inset={inset} actions={false} onDenoise={openDenoise} />
+        ) : (
+          <Suspense fallback={<div className="stage-bg flex flex-1 items-center justify-center text-[13px] text-ink-500">Loading library…</div>}>
+            <Gallery inset={inset} onOpen={() => setView('canvas')} onDenoise={openDenoise} />
+          </Suspense>
+        )}
       </div>
 
       <div className="pointer-events-none absolute left-3 z-20 flex gap-2" style={{ top: TOP, bottom: panelOpen && !wide ? dockH + 8 : 12 }}>
@@ -193,7 +226,7 @@ function DesktopShell({
 
       {view === 'canvas' && (
         <div className="pointer-events-none absolute bottom-3 right-3 z-20 flex flex-col" style={{ top: TOP }}>
-          <Filmstrip layout="column" />
+          <Filmstrip layout="column" onDenoise={openDenoise} onInterrogate={openInterrogate} />
         </div>
       )}
 
@@ -210,28 +243,31 @@ function DesktopShell({
 
 type MobileView = 'create' | 'settings' | 'refmods' | 'denoise' | 'interrogate' | 'expand' | 'gallery';
 
-const MOBILE_TABS: { id: MobileView; label: string; icon: typeof Cpu }[] = [
-  { id: 'create', label: 'Create', icon: PenLine },
-  { id: 'settings', label: 'Settings', icon: SlidersHorizontal },
-  { id: 'refmods', label: 'RefMods', icon: Layers },
-  { id: 'expand', label: 'Expand', icon: Sparkles },
-  { id: 'interrogate', label: 'Caption', icon: ScanText },
-  { id: 'denoise', label: 'Denoise', icon: Wand2 },
-  { id: 'gallery', label: 'Library', icon: LayoutGrid },
+const MOBILE_SUBTOOLS: { id: 'expand' | 'interrogate' | 'denoise'; label: string; desc: string; icon: typeof Cpu }[] = [
+  { id: 'expand', label: 'Expand', desc: 'Rewrite a seed into a full prompt', icon: Sparkles },
+  { id: 'interrogate', label: 'Caption', desc: 'Interrogate or modify an image prompt', icon: ScanText },
+  { id: 'denoise', label: 'Denoise', desc: 'Krea 2 img2img polish & SR', icon: Wand2 },
 ];
 
-/** Phones: canvas + composer as the home view, one panel per tab, tab bar above the home indicator. */
+/** Phones: canvas + composer as the home view, comfortable 5-tab bar (Tools menu groups Expand / Caption / Denoise). */
 function MobileViews() {
   const [view, setView] = useState<MobileView>('create');
+  const [toolsOpen, setToolsOpen] = useState(false);
   const running = useRuntime((s) => Object.values(s.jobs).some((j) => j.status === 'running'));
   useEndSelect(view === 'gallery');
+  const inSubTool = view === 'expand' || view === 'interrogate' || view === 'denoise';
+  const activeSubTool = MOBILE_SUBTOOLS.find((t) => t.id === view);
+
+  const tabBtn = (active: boolean) =>
+    cn('relative flex h-14 flex-col items-center justify-center gap-1 text-[10.5px] font-medium', active ? 'text-ink-100' : 'text-ink-500');
+
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
         {view === 'create' && (
           <div className="flex min-h-0 flex-1 flex-col">
             <Canvas onDenoise={() => setView('denoise')} />
-            <Filmstrip />
+            <Filmstrip onDenoise={() => setView('denoise')} onInterrogate={() => setView('interrogate')} />
           </div>
         )}
         {view === 'settings' && (
@@ -240,30 +276,85 @@ function MobileViews() {
               <EnginePills className="grid w-full grid-cols-2" />
             </div>
             <SettingsContent onOpenRefMods={() => setView('refmods')} />
-            {/* phones: Preferences sits under Settings instead of another bottom tab */}
-            <PreferencesPanel />
+            <Suspense fallback={<PanelFallback />}>
+              <PreferencesPanel />
+            </Suspense>
           </>
         )}
         {view === 'refmods' && <RefModsPanel />}
-        {view === 'denoise' && <DenoisePanel onLibrary={() => (useRuntime.getState().set({ librarySelect: true }), setView('gallery'))} />}
-        {view === 'interrogate' && <InterrogatePanel onUse={() => setView('create')} onGenerate={() => setView('create')} />}
-        {view === 'expand' && <ExpandPanel onUse={() => setView('create')} onGenerate={() => setView('create')} onOpenRefMods={() => setView('refmods')} />}
-        {view === 'gallery' && <Gallery onOpen={() => setView('create')} onDenoise={() => setView('denoise')} />}
+        {view === 'denoise' && (
+          <Suspense fallback={<PanelFallback />}>
+            <DenoisePanel onLibrary={() => (useRuntime.getState().set({ librarySelect: true }), setView('gallery'))} />
+          </Suspense>
+        )}
+        {view === 'interrogate' && (
+          <Suspense fallback={<PanelFallback />}>
+            <InterrogatePanel onUse={() => setView('create')} onGenerate={() => setView('create')} />
+          </Suspense>
+        )}
+        {view === 'expand' && (
+          <Suspense fallback={<PanelFallback />}>
+            <ExpandPanel onUse={() => setView('create')} onGenerate={() => setView('create')} onOpenRefMods={() => setView('refmods')} />
+          </Suspense>
+        )}
+        {view === 'gallery' && (
+          <Suspense fallback={<PanelFallback />}>
+            <Gallery onOpen={() => setView('create')} onDenoise={() => setView('denoise')} />
+          </Suspense>
+        )}
       </div>
       {view === 'create' && <Composer onTool={(t) => setView(t === 'preferences' ? 'settings' : t)} />}
-      <nav aria-label="Sections" className="grid shrink-0 grid-cols-7 border-t border-ink-800 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
-        {MOBILE_TABS.map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            onClick={() => setView(id)}
-            aria-current={view === id ? 'page' : undefined}
-            className={cn('relative flex h-14 flex-col items-center justify-center gap-1 text-[10.5px] font-medium', view === id ? 'text-ink-100' : 'text-ink-500')}
-          >
-            <Icon className="size-5" />
-            {label}
-            {id === 'create' && running && view !== 'create' && <span className="absolute right-[30%] top-2 size-2 animate-pulse rounded-full bg-ink-100" />}
-          </button>
-        ))}
+      <nav aria-label="Sections" className="grid shrink-0 grid-cols-5 border-t border-ink-800 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
+        <button type="button" onClick={() => setView('create')} aria-current={view === 'create' ? 'page' : undefined} className={tabBtn(view === 'create')}>
+          <PenLine className="size-5" />
+          Create
+          {running && view !== 'create' && <span className="absolute right-[30%] top-2 size-2 animate-pulse rounded-full bg-ink-100" />}
+        </button>
+        <button type="button" onClick={() => setView('settings')} aria-current={view === 'settings' ? 'page' : undefined} className={tabBtn(view === 'settings')}>
+          <SlidersHorizontal className="size-5" />
+          Settings
+        </button>
+        <button type="button" onClick={() => setView('refmods')} aria-current={view === 'refmods' ? 'page' : undefined} className={tabBtn(view === 'refmods')}>
+          <Layers className="size-5" />
+          RefMods
+        </button>
+        <Popover.Root open={toolsOpen} onOpenChange={setToolsOpen}>
+          <Popover.Trigger asChild>
+            <button type="button" aria-current={inSubTool ? 'page' : undefined} className={tabBtn(inSubTool)}>
+              {activeSubTool ? <activeSubTool.icon className="size-5" /> : <Sparkles className="size-5" />}
+              {activeSubTool ? activeSubTool.label : 'Tools'}
+              {inSubTool && <span className="absolute right-[28%] top-2 size-1.5 rounded-full bg-accent" />}
+            </button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content side="top" align="center" sideOffset={8} collisionPadding={12} className="glass z-50 w-64 space-y-1 rounded-2xl border border-white/15 bg-ink-900/95 p-2 shadow-2xl">
+              {MOBILE_SUBTOOLS.map(({ id, label, desc, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setView(id);
+                    setToolsOpen(false);
+                  }}
+                  className={cn(
+                    'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors',
+                    view === id ? 'bg-white/12 text-ink-100' : 'text-ink-300 hover:bg-white/[0.06]',
+                  )}
+                >
+                  <Icon className="size-4 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-medium">{label}</div>
+                    <div className="truncate text-[10.5px] text-ink-400">{desc}</div>
+                  </div>
+                </button>
+              ))}
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+        <button type="button" onClick={() => setView('gallery')} aria-current={view === 'gallery' ? 'page' : undefined} className={tabBtn(view === 'gallery')}>
+          <LayoutGrid className="size-5" />
+          Library
+        </button>
       </nav>
     </>
   );

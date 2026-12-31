@@ -54,6 +54,10 @@ interface RefModLibraryState {
   createMode: 'Full Reference' | 'Compressed Reference';
   createConcept: 'identity' | 'pose_motion' | 'clothing' | 'background' | 'style' | 'generic';
   createMaxTokens: number;
+  favorites: string[];
+  recentUsed: Record<string, number>;
+  /** Cache-busting epoch per RefMod name after updating its cover image. */
+  coverEpoch: Record<string, number>;
   building: RefModBuildProgress | null;
   set: (patch: Partial<RefModLibraryState>) => void;
 }
@@ -75,6 +79,9 @@ export const useRefModLibrary = create<RefModLibraryState>()(
       createMode: 'Full Reference',
       createConcept: 'identity',
       createMaxTokens: 0,
+      favorites: [],
+      recentUsed: {},
+      coverEpoch: {},
       building: null,
       set: (patch) => set(patch),
     }),
@@ -88,14 +95,55 @@ export const useRefModLibrary = create<RefModLibraryState>()(
         createMode: s.createMode,
         createConcept: s.createConcept,
         createMaxTokens: s.createMaxTokens,
+        favorites: s.favorites,
+        recentUsed: s.recentUsed,
       }),
     },
   ),
 );
 
-export function refModThumbUrl(name: string, source: 'refmod' | 'dataset', datasetsDir?: string, size = 280): string {
+export function toggleFavoriteRefMod(name: string): void {
+  useRefModLibrary.setState((s) => {
+    const has = s.favorites.includes(name);
+    return { favorites: has ? s.favorites.filter((x) => x !== name) : [...s.favorites, name] };
+  });
+}
+
+export function markRefModUsed(name: string): void {
+  useRefModLibrary.setState((s) => ({
+    recentUsed: { ...s.recentUsed, [name]: Date.now() },
+  }));
+}
+
+export async function setRefModCoverFromImage(name: string, image: ImageRef): Promise<boolean> {
+  const rt = useRuntime.getState();
+  try {
+    const res = await fetch(comfy.url('/studio/refmod/cover'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, image }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || `Could not save cover (HTTP ${res.status}). Restart ComfyUI to load new /studio routes.`);
+    }
+    useRefModLibrary.setState((s) => ({
+      coverEpoch: { ...s.coverEpoch, [name]: Date.now() },
+      refmods: s.refmods.map((r) => (r.name === name ? { ...r, hasThumb: true } : r)),
+    }));
+    const label = name.split('/').pop() ?? name;
+    rt.notify('info', `Saved canvas image as cover for "${label}"`);
+    return true;
+  } catch (e) {
+    rt.notify('error', (e as Error).message);
+    return false;
+  }
+}
+
+export function refModThumbUrl(name: string, source: 'refmod' | 'dataset', datasetsDir?: string, size = 280, rev?: number): string {
   const q = new URLSearchParams({ name, source, size: String(size) });
   if (datasetsDir) q.set('datasets_dir', datasetsDir);
+  if (rev) q.set('t', String(rev));
   return comfy.url(`/studio/refmod/thumb?${q}`);
 }
 

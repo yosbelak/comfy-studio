@@ -1,17 +1,16 @@
 import * as Popover from '@radix-ui/react-popover';
-import { ArrowUpRight, Braces, Check, ChevronDown, Columns2, Download, Ellipsis, ImagePlus, Maximize, ScanSearch, Undo2, Wand2, X } from 'lucide-react';
+import { ArrowUpRight, Braces, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Download, Ellipsis, ImagePlus, Lock, Maximize, ScanSearch, Undo2, Unlock, Wand2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
 import { cn } from '@/lib/cn';
 import { buildPrompt, type ColorCorrection } from '@/lib/pipelines';
 import { fmtDuration, SIZE_STEP } from '@/lib/text';
 import { comfy } from '@/services/comfyClient';
 import { upscale, useUpscale, type UpscaleEngine } from '@/services/generation';
-import { useRuntime, useStudio, type JobState } from '@/store/studio';
+import { denoisePictures, useRuntime, useStudio, type JobState } from '@/store/studio';
 import type { GenerationResult } from '@/types/comfy';
 import { badgeColor } from './hooks';
 import { Button, FieldLabel, IconButton, Segmented, SliderField, Toggle } from './ui/primitives';
 import { copyText } from '@/lib/browser';
-import { denoisePictures } from './DenoisePanel';
 import { addImageAsH3Reference } from './H3References';
 import { Thumb } from './Thumb';
 
@@ -23,20 +22,28 @@ const NO_INSET: Inset = { t: 0, r: 0, b: 0, l: 0 };
 function useShown() {
   const history = useStudio((s) => s.history);
   const selectedId = useRuntime((s) => s.selectedId);
+  const selectedImageIdx = useRuntime((s) => s.selectedImageIdx);
   const compareId = useRuntime((s) => s.compareId);
   const previewUrl = useRuntime((s) => s.previewUrl);
   const followLive = useRuntime((s) => s.followLive);
   const jobs = useRuntime((s) => s.jobs);
   const active = Object.values(jobs).find((j) => j.status === 'running') ?? Object.values(jobs).find((j) => j.status === 'queued');
   const selected = history.find((h) => h.id === selectedId) ?? history[0];
+  const imgIdx = selected ? Math.min(Math.max(0, selectedImageIdx), Math.max(0, selected.images.length - 1)) : 0;
+  const shownImage = selected?.images[imgIdx];
   const compare = compareId ? history.find((h) => h.id === compareId) : undefined;
-  return { active, selected, compare, previewUrl, showPreview: !!previewUrl && active?.status === 'running' && followLive };
+  return { active, selected, imgIdx, shownImage, compare, previewUrl, showPreview: !!previewUrl && active?.status === 'running' && followLive };
 }
 
 /** The image's action pill (download, upscale, denoise ...), placed by the shell on desktop. */
 export function ImageActions({ onDenoise }: { onDenoise: () => void }) {
-  const { selected, compare, showPreview } = useShown();
-  return selected && !showPreview ? <ExportDock result={selected} compare={compare} onDenoise={onDenoise} /> : null;
+  const { selected, imgIdx, compare, showPreview } = useShown();
+  return selected && !showPreview ? (
+    <div className="flex flex-col items-center gap-1.5">
+      {selected.images.length > 1 && <BatchSwitcher result={selected} imgIdx={imgIdx} />}
+      <ExportDock result={selected} imgIdx={imgIdx} compare={compare} onDenoise={onDenoise} />
+    </div>
+  ) : null;
 }
 
 /**
@@ -44,35 +51,93 @@ export function ImageActions({ onDenoise }: { onDenoise: () => void }) {
  * dimmed copy of itself. `actions` draws the image's action pill here (phones); desktop places it itself.
  */
 export function Canvas({ inset = NO_INSET, actions = true, onDenoise }: { inset?: Inset; actions?: boolean; onDenoise: () => void }) {
-  const { active, selected, compare, previewUrl, showPreview } = useShown();
+  const { active, selected, imgIdx, shownImage, compare, previewUrl, showPreview } = useShown();
+  const lockZoom = useRuntime((s) => s.lockZoom);
+  const setRt = useRuntime((s) => s.set);
   // Reserve 44px below the top inset whenever a job is active so the slim status pill never covers the preview image
   const viewInset: Inset = active ? { ...inset, t: inset.t + 44 } : inset;
   return (
     <main className="stage-bg relative flex min-w-0 flex-1 flex-col overflow-hidden">
-      {selected && (
-        <Thumb key={`bg-${selected.id}`} image={selected.images[0]} size={320} alt="" aria-hidden className="pointer-events-none absolute inset-0 size-full scale-125 object-cover opacity-30 blur-3xl saturate-150" />
+      {shownImage && (
+        <Thumb key={`bg-${selected!.id}-${imgIdx}`} image={shownImage} size={320} alt="" aria-hidden className="pointer-events-none absolute inset-0 size-full scale-125 object-cover opacity-30 blur-3xl saturate-150" />
       )}
       <div aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_20%,rgb(10_10_10/0.8)_100%)]" />
       <Viewport
-        key={selected?.id ?? 'empty'}
-        src={showPreview ? previewUrl! : selected ? comfy.viewUrl(selected.images[0]) : undefined}
+        imageKey={selected ? `${selected.id}:${imgIdx}` : 'empty'}
+        preserveView={lockZoom}
+        onToggleLock={() => setRt({ lockZoom: !lockZoom })}
+        src={showPreview ? previewUrl! : shownImage ? comfy.viewUrl(shownImage) : undefined}
         compareSrc={!showPreview && compare && compare.id !== selected?.id ? comfy.viewUrl(compare.images[0]) : undefined}
         live={showPreview}
         inset={viewInset}
       />
       {active && <StatusOverlay job={active} inset={inset} />}
       {actions && selected && !showPreview && (
-        <div className="absolute inset-x-3 bottom-3 flex justify-center">
-          <ExportDock result={selected} compare={compare} onDenoise={onDenoise} />
+        <div className="absolute inset-x-3 bottom-3 flex flex-col items-center gap-1.5">
+          {selected.images.length > 1 && <BatchSwitcher result={selected} imgIdx={imgIdx} />}
+          <ExportDock result={selected} imgIdx={imgIdx} compare={compare} onDenoise={onDenoise} />
         </div>
       )}
     </main>
   );
 }
 
+/** Switcher for multi-image batch results (`batch > 1`) so every output image can be inspected, saved, or upscaled. */
+function BatchSwitcher({ result, imgIdx }: { result: GenerationResult; imgIdx: number }) {
+  const setRt = useRuntime((s) => s.set);
+  const total = result.images.length;
+  const go = (next: number) => setRt({ selectedImageIdx: (next + total) % total });
+  return (
+    <div className="glass pointer-events-auto flex items-center gap-1 rounded-xl p-1">
+      <IconButton label="Previous image in batch" onClick={() => go(imgIdx - 1)} className="size-6">
+        <ChevronLeft className="size-3.5" />
+      </IconButton>
+      <div className="flex items-center gap-1">
+        {result.images.map((im, i) => (
+          <button
+            key={`${im.subfolder}/${im.filename}`}
+            type="button"
+            onClick={() => setRt({ selectedImageIdx: i })}
+            aria-label={`Batch image ${i + 1} of ${total}`}
+            aria-pressed={i === imgIdx}
+            className={cn(
+              'size-7 overflow-hidden rounded-md border transition-all',
+              i === imgIdx ? 'border-accent ring-1 ring-accent/50' : 'border-white/10 opacity-60 hover:opacity-100',
+            )}
+          >
+            <Thumb image={im} size={96} alt="" className="size-full object-cover" />
+          </button>
+        ))}
+      </div>
+      <span className="px-1 font-mono text-[10.5px] text-ink-300">
+        {imgIdx + 1}/{total}
+      </span>
+      <IconButton label="Next image in batch" onClick={() => go(imgIdx + 1)} className="size-6">
+        <ChevronRight className="size-3.5" />
+      </IconButton>
+    </div>
+  );
+}
+
 // ----------------------------------------------------------------- viewport
 
-function Viewport({ src, compareSrc, live, inset }: { src?: string; compareSrc?: string; live?: boolean; inset: Inset }) {
+function Viewport({
+  imageKey,
+  preserveView,
+  onToggleLock,
+  src,
+  compareSrc,
+  live,
+  inset,
+}: {
+  imageKey: string;
+  preserveView: boolean;
+  onToggleLock: () => void;
+  src?: string;
+  compareSrc?: string;
+  live?: boolean;
+  inset: Inset;
+}) {
   const box = useRef<HTMLDivElement | null>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   /** the area the image fits into: the stage minus the floating chrome */
@@ -82,6 +147,15 @@ function Viewport({ src, compareSrc, live, inset }: { src?: string; compareSrc?:
   const [split, setSplit] = useState(0.5);
   const [dragging, setDragging] = useState(false);
   const drag = useRef<{ mode: 'pan' | 'split'; pointerId: number; sx: number; sy: number; vx: number; vy: number } | null>(null);
+
+  // Reset zoom/pan when switching images unless the user locked zoom to compare crops across history
+  const prevKey = useRef(imageKey);
+  useEffect(() => {
+    if (prevKey.current !== imageKey) {
+      prevKey.current = imageKey;
+      if (!preserveView) setView(null);
+    }
+  }, [imageKey, preserveView]);
 
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
   // callback ref: observe the element whenever it mounts (an effect could run before it exists)
@@ -293,7 +367,10 @@ function Viewport({ src, compareSrc, live, inset }: { src?: string; compareSrc?:
       </div>
       <div
         onPointerDown={(e) => e.stopPropagation()}
-        className="glass absolute flex items-center gap-1 rounded-xl p-1 opacity-55 transition-opacity hover:opacity-100 max-md:hidden"
+        className={cn(
+          'glass absolute flex items-center gap-1 rounded-xl p-1 transition-opacity hover:opacity-100 max-md:hidden',
+          preserveView ? 'opacity-95 ring-1 ring-accent/45' : 'opacity-55',
+        )}
         style={{ right: inset.r + 4, top: inset.t + 4 }}
       >
         <IconButton label="Fit (double-click toggles 1:1)" onClick={() => setView(null)}>
@@ -301,6 +378,13 @@ function Viewport({ src, compareSrc, live, inset }: { src?: string; compareSrc?:
         </IconButton>
         <IconButton label="Actual pixels" onClick={() => setView({ z: 1, x: 0, y: 0 })}>
           <ScanSearch className="size-3.5" />
+        </IconButton>
+        <IconButton
+          label={preserveView ? 'Zoom/pan locked while stepping (click to unlock)' : 'Lock zoom & pan when stepping through history'}
+          onClick={onToggleLock}
+          className={cn(preserveView && 'bg-accent/20 text-accent hover:text-accent')}
+        >
+          {preserveView ? <Lock className="size-3.5" /> : <Unlock className="size-3.5" />}
         </IconButton>
         <span className="w-12 text-center font-mono text-[11px] text-ink-300">{Math.round(z * 100)}%</span>
         {nat && <span className="pr-1.5 font-mono text-[11px] text-ink-500">{nat.w}×{nat.h}</span>}
@@ -477,12 +561,12 @@ function StagePopoverList({ job, now, accent }: { job: JobState; now: number; ac
 
 // --------------------------------------------------------------- export dock
 
-function ExportDock({ result, compare, onDenoise }: { result: GenerationResult; compare?: GenerationResult; onDenoise: () => void }) {
+function ExportDock({ result, imgIdx = 0, compare, onDenoise }: { result: GenerationResult; imgIdx?: number; compare?: GenerationResult; onDenoise: () => void }) {
   const profile = useStudio((s) => s.profile);
   const notify = useRuntime((s) => s.notify);
   const setRt = useRuntime((s) => s.set);
   const restore = useStudio((s) => s.restoreFromResult);
-  const img = result.images[0];
+  const img = result.images[imgIdx] ?? result.images[0];
 
   const download = async () => {
     const blob = await comfy.fetchImageBlob(img);
@@ -520,7 +604,7 @@ function ExportDock({ result, compare, onDenoise }: { result: GenerationResult; 
       <Button size="sm" variant="ghost" onClick={download}>
         <Download className="size-3.5" /> <span className="max-xl:sr-only">Save</span>
       </Button>
-      <UpscaleMenu result={result} />
+      <UpscaleMenu result={result} img={img} />
       {profile === 'h3' && (
         <Button size="sm" variant="ghost" onClick={() => addImageAsH3Reference(img)} title="Add this image as an H3 multi-reference (<Picture N>)">
           <ImagePlus className="size-3.5 text-h3" /> <span className="max-xl:sr-only">H3 Ref</span>
@@ -580,10 +664,9 @@ function ExportDock({ result, compare, onDenoise }: { result: GenerationResult; 
 }
 
 /** One-click upscale button + compact settings popover (Kandinsky ImageSR 2.0 or SeedVR2 7B). */
-function UpscaleMenu({ result }: { result: GenerationResult }) {
+function UpscaleMenu({ result, img }: { result: GenerationResult; img: GenerationResult['images'][number] }) {
   const u = useUpscale();
   const set = useUpscale.setState;
-  const img = result.images[0];
   const isUpscaled = result.badge === 'UPSCALE' || result.badge === 'KANDINSKY-SR';
   const label = u.engine === 'kandinsky' ? `SR ${u.kandinskyScale}` : 'SeedVR2';
   return (

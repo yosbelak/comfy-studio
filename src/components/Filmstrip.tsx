@@ -1,11 +1,13 @@
 import * as RTooltip from '@radix-ui/react-tooltip';
-import { ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, Columns2, Heart, ImagePlus, ScanText, Trash2, Undo2, Wand2 } from 'lucide-react';
+import { type MouseEvent as RMouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { activeH3RefMods } from '@/lib/pipelines';
 import { fmtDuration } from '@/lib/text';
+import { interrogate } from '@/services/interrogate';
+import { addImageAsH3Reference } from './H3References';
 import { Thumb } from './Thumb';
-import { selectHistoryResult, useRuntime, useStudio } from '@/store/studio';
+import { denoisePictures, selectHistoryResult, useRuntime, useStudio } from '@/store/studio';
 import type { GenerationResult } from '@/types/comfy';
 import { badgeColor } from './hooks';
 import { IconButton } from './ui/primitives';
@@ -110,17 +112,56 @@ function GenInfo({ result }: { result: GenerationResult }) {
 }
 
 /** History thumbnails: a row under the canvas (phones), or a floating column at the stage's right edge (desktop). */
-export function Filmstrip({ layout = 'row' }: { layout?: 'row' | 'column' }) {
+export function Filmstrip({
+  layout = 'row',
+  onDenoise,
+  onInterrogate,
+}: {
+  layout?: 'row' | 'column';
+  onDenoise?: () => void;
+  onInterrogate?: () => void;
+}) {
   const column = layout === 'column';
   const history = useStudio((s) => s.history);
+  const profile = useStudio((s) => s.profile);
   const remove = useStudio((s) => s.removeResult);
   const clear = useStudio((s) => s.clearHistory);
+  const toggleFavorite = useStudio((s) => s.toggleFavorite);
+  const restore = useStudio((s) => s.restoreFromResult);
   const selectedId = useRuntime((s) => s.selectedId);
   const compareId = useRuntime((s) => s.compareId);
   const set = useRuntime((s) => s.set);
+  const notify = useRuntime((s) => s.notify);
   const [open, setOpen] = useState(true);
+  const [menu, setMenu] = useState<{ result: GenerationResult; x: number; y: number } | null>(null);
   const strip = useRef<HTMLDivElement>(null);
   const current = selectedId ?? history[0]?.id;
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        close();
+      }
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [menu]);
+
+  const openContextMenu = (e: RMouseEvent, result: GenerationResult) => {
+    e.preventDefault();
+    const x = Math.min(e.clientX, window.innerWidth - 220);
+    const y = Math.min(e.clientY, window.innerHeight - 280);
+    setMenu({ result, x: Math.max(8, x), y: Math.max(8, y) });
+  };
 
   // vertical wheel scrolls the strip horizontally
   useEffect(() => {
@@ -199,6 +240,7 @@ export function Filmstrip({ layout = 'row' }: { layout?: 'row' | 'column' }) {
               <RTooltip.Trigger asChild>
               <button
                 onClick={(e) => (e.altKey ? set({ compareId: h.id === compareId ? null : h.id }) : selectHistoryResult(h))}
+                onContextMenu={(e) => openContextMenu(e, h)}
                 className={cn(
                   'relative block overflow-hidden border-2 bg-ink-850 transition-colors focus-visible:outline-2 focus-visible:outline-accent',
                   column ? 'w-full rounded-xl' : 'h-full rounded-md',
@@ -234,6 +276,103 @@ export function Filmstrip({ layout = 'row' }: { layout?: 'row' | 'column' }) {
               </IconButton>
             </div>
           ))}
+        </div>
+      )}
+      {menu && (
+        <div
+          role="menu"
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{ left: menu.x, top: menu.y }}
+          className="glass fixed z-50 w-52 space-y-0.5 rounded-xl border border-white/15 bg-ink-900/95 p-1.5 shadow-2xl"
+        >
+          <div className="flex items-center justify-between px-2.5 py-1 font-mono text-[10px] text-ink-400">
+            <span style={{ color: badgeColor(menu.result.badge) }}>{menu.result.badge}</span>
+            <span>{fmtDuration(menu.result.durationMs)}</span>
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              set({ compareId: menu.result.id === compareId ? null : menu.result.id });
+              setMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-white/[0.08]"
+          >
+            <Columns2 className="size-3.5 text-ink-400" /> {menu.result.id === compareId ? 'Clear compare B' : 'Pin as Compare B'}
+          </button>
+          {profile === 'h3' && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                addImageAsH3Reference(menu.result.images[0]);
+                setMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-white/[0.08]"
+            >
+              <ImagePlus className="size-3.5 text-h3" /> Add as H3 Ref
+            </button>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              useRuntime.getState().addToDenoise(denoisePictures([menu.result]), { replace: true, manual: false });
+              onDenoise?.();
+              setMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-white/[0.08]"
+          >
+            <Wand2 className="size-3.5 text-k2" /> Denoise with Krea 2
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onInterrogate?.();
+              void interrogate(menu.result.images[0]);
+              setMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-white/[0.08]"
+          >
+            <ScanText className="size-3.5 text-ink-400" /> Interrogate image
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              restore(menu.result);
+              notify('info', 'Settings restored from this image');
+              setMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-white/[0.08]"
+          >
+            <Undo2 className="size-3.5 text-ink-400" /> Reuse all settings
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              toggleFavorite(menu.result.id);
+              setMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-ink-200 hover:bg-white/[0.08]"
+          >
+            <Heart className={cn('size-3.5', menu.result.favorite ? 'fill-current text-rose-400' : 'text-ink-400')} />{' '}
+            {menu.result.favorite ? 'Remove favorite' : 'Favorite'}
+          </button>
+          <div className="my-1 border-t border-white/[0.06]" />
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              remove(menu.result.id);
+              setMenu(null);
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-danger hover:bg-danger/10"
+          >
+            <Trash2 className="size-3.5" /> Remove from session
+          </button>
         </div>
       )}
     </footer>

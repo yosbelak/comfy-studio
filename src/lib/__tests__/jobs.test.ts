@@ -114,7 +114,20 @@ describe('job engine badges & non-hijacked Generate', () => {
     s.studio.getState().setProfile('h3');
     await s.generate(1);
     const [, h3Id] = ids();
-    expect(s.job(h3Id)).toMatchObject({ badge: 'H3-IMG', profile: 'h3' });
+    expect(s.job(h3Id)).toMatchObject({ badge: 'H3-IMG', profile: 'h3', promptPreview: 'a cat' });
+  });
+
+  it('interruptRunning skips only the running job while keeping remaining queued jobs intact', async () => {
+    await s.generate(3);
+    const [first, second, third] = ids();
+    send('execution_start', { prompt_id: first, timestamp: 100 });
+    expect(s.job(first).status).toBe('running');
+    expect([s.job(second).status, s.job(third).status]).toEqual(['queued', 'queued']);
+
+    await s.interruptRunning();
+    // Queued jobs remain untouched; only the running job was asked to interrupt
+    expect(s.job(second).status).toBe('queued');
+    expect(s.job(third).status).toBe('queued');
   });
 });
 

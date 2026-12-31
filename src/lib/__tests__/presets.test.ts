@@ -134,4 +134,15 @@ describe('benchmark presets', () => {
     const after = useStudio.getState().sampling.krea2;
     expect([after.width, after.height]).toEqual([before.width, before.height]);
   });
+
+  it('provides RefMod-safe Kandinsky 2x 16 MP Master preset with Krea 2 refine disabled', () => {
+    useStudio.getState().applyPreset(preset('h3-ref-sr-16mp'));
+    const req = useStudio.getState().buildRequest();
+    expect(req.h3).toMatchObject({ refine: false, kandinskySr: true, srScale: '2x', srCreativity: 4, downsizeEnabled: false });
+    const { prompt, issues } = buildPrompt(req, 42);
+    expect(issues).toEqual([]);
+    expect(prompt.k2_sampler).toBeUndefined();
+    expect(prompt.sr_upscale?.inputs.scale).toBe('2x');
+    expect(prompt.sr_down).toBeUndefined();
+  });
 });

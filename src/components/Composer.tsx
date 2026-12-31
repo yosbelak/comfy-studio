@@ -1,15 +1,15 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Popover from '@radix-ui/react-popover';
-import { ArrowDownToLine, ClipboardPaste, Ellipsis, FileText, ImagePlus, Layers, Maximize2, Minimize2, Minus, Play, RotateCcw, Sparkles, Square, Trash2, Upload, X } from 'lucide-react';
+import { ArrowDownToLine, ClipboardPaste, Ellipsis, FileText, ImagePlus, Layers, ListOrdered, Maximize2, Minimize2, Minus, Play, RotateCcw, SkipForward, Sparkles, Square, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { cn } from '@/lib/cn';
 import { activeH3References, activeH3RefMods } from '@/lib/pipelines';
 import { detectSplitMode, looksNumbered, parsePromptText, type PromptSplitMode } from '@/lib/promptFile';
 import { useExpand } from '@/services/expand';
-import { cancelAll, generate, generateBatch } from '@/services/generation';
+import { cancelAll, cancelJob, generate, generateBatch, interruptRunning } from '@/services/generation';
 import { useRuntime, useStudio } from '@/store/studio';
-import { PROFILE_META } from './hooks';
+import { badgeColor, PROFILE_META } from './hooks';
 import { H3ComposerRefsBar, uploadH3References } from './H3References';
 import { guardH3Generate, H3RefModRefineBanner } from './RefModConflict';
 import { PromptBox } from './RightDeck';
@@ -153,7 +153,13 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
     });
   };
 
-  const mine = Object.values(jobs).filter((j) => j.status === 'queued' || j.status === 'running');
+  const mine = useMemo(
+    () =>
+      Object.values(jobs)
+        .filter((j) => j.status === 'queued' || j.status === 'running')
+        .sort((a, b) => (a.status === 'running' ? -1 : b.status === 'running' ? 1 : a.queuedAt - b.queuedAt)),
+    [jobs],
+  );
   const offline = connection !== 'open';
   const negIgnored = cfg <= 1 || profile === 'h3' || (profile === 'krea2' && variant === 'turbo');
 
@@ -597,12 +603,95 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
           </Chip>
           <span className="ml-auto flex items-center gap-1.5">
             <NumberInput value={count} onChange={(c) => setCount(Math.max(1, Math.min(32, Math.round(c))))} min={1} max={32} className="h-8 w-10 text-center pointer-coarse:h-10" aria-label="Runs to queue" />
-            {mine.length > 0 && (
-              <Tip label="Interrupt the running job and drop the studio's queued jobs (Esc)">
-                <Button variant="ghost" className="size-8 px-0 pointer-coarse:size-10" onClick={cancelAll} aria-label="Cancel">
+            {mine.length === 1 && (
+              <Tip label="Interrupt the running job (Esc)">
+                <Button variant="ghost" className="size-8 px-0 pointer-coarse:size-10" onClick={() => void cancelAll()} aria-label="Cancel">
                   <Square className="size-3.5 fill-current" />
                 </Button>
               </Tip>
+            )}
+            {mine.length > 1 && (
+              <Popover.Root>
+                <Popover.Trigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 gap-1.5 px-2.5 font-mono text-[11px] pointer-coarse:h-10"
+                    title="Inspect queue: skip current job, cancel individual items, or clear all"
+                  >
+                    <ListOrdered className="size-3.5" />
+                    <span>{mine.length}</span>
+                  </Button>
+                </Popover.Trigger>
+                <Popover.Portal>
+                  <Popover.Content side="top" align="end" sideOffset={8} collisionPadding={12} className="glass z-50 w-80 max-w-[calc(100vw-24px)] space-y-2.5 rounded-xl p-3 shadow-2xl">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[12px] font-semibold text-ink-100">Queue ({mine.length})</span>
+                      <div className="flex items-center gap-1">
+                        {mine.some((j) => j.status === 'running') && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 px-2 text-[11px]"
+                            onClick={() => void interruptRunning()}
+                            title="Skip only the currently running job and move to the next queued job"
+                          >
+                            <SkipForward className="size-3" /> Skip current
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 px-2 text-[11px] text-danger hover:text-danger"
+                          onClick={() => void cancelAll()}
+                        >
+                          <Square className="size-2.5 fill-current" /> Clear all
+                        </Button>
+                      </div>
+                    </div>
+                    <ol className="max-h-64 space-y-1.5 overflow-y-auto pr-0.5">
+                      {mine.map((j, idx) => {
+                        const running = j.status === 'running';
+                        const b = j.badge ?? j.kind.toUpperCase();
+                        return (
+                          <li
+                            key={j.promptId}
+                            className={cn(
+                              'flex items-center gap-2 rounded-lg border px-2 py-1.5 text-[11.5px]',
+                              running ? 'border-white/20 bg-white/[0.06]' : 'border-white/[0.07] bg-ink-950/70',
+                            )}
+                          >
+                            <span
+                              className={cn('size-1.5 shrink-0 rounded-full', running && 'animate-pulse')}
+                              style={{ background: badgeColor(b) }}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5 font-mono text-[10px]">
+                                <span className="font-semibold" style={{ color: badgeColor(b) }}>
+                                  {b}
+                                </span>
+                                <span className="text-ink-500">
+                                  {running ? (j.max > 0 ? `${j.value}/${j.max}` : 'running') : `#${idx + 1} queued`}
+                                </span>
+                              </div>
+                              <p className="truncate text-[11px] text-ink-300" title={j.promptPreview}>
+                                {j.promptPreview || j.nodeTitle || j.kind}
+                              </p>
+                            </div>
+                            <IconButton
+                              label={running ? 'Skip running job' : `Cancel queued job #${idx + 1}`}
+                              onClick={() => void cancelJob(j.promptId)}
+                              className="size-6 shrink-0 hover:text-danger"
+                            >
+                              <X className="size-3.5" />
+                            </IconButton>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
             )}
             <button
               type="button"
