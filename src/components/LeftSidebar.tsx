@@ -83,7 +83,7 @@ function Krea2StylePanel() {
   return (
     <Section
       title="Style & Mode"
-      defaultOpen
+      defaultOpen={false}
       summary={<span className="font-mono text-[10.5px] text-ink-400">{k.variant === 'turbo' ? 'Turbo' : 'RAW'}{k.stylePreset ? ` · ${KREA2_STYLES[k.stylePreset].label}` : ''}</span>}
     >
       <div className="space-y-3">
@@ -137,7 +137,7 @@ function H3EnhancePanel() {
   return (
     <Section
       title="Enhance"
-      defaultOpen={!!h.kandinskySr || h.refine}
+      defaultOpen={false}
       summary={
         <span className={cn('font-mono text-[10.5px]', summaryParts.length ? 'text-sr' : 'text-ink-500')}>
           {summaryParts.length ? summaryParts.join(' · ') : 'off'}
@@ -370,7 +370,7 @@ export function PresetList() {
   return (
     <Section
       title="Preset"
-      defaultOpen
+      defaultOpen={false}
       summary={activePreset ? <span className="truncate font-mono text-[10.5px] text-ink-400">{activePreset.label}</span> : undefined}
       right={
         <IconButton label="Save current settings as a preset" onClick={() => setNaming('')} className="size-6">

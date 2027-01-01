@@ -2,6 +2,8 @@
 
 Everything needed to run **Comfy Studio** (as a ComfyUI custom node at `/studio/`, as a Windows Tauri desktop app, or from source), broken down by feature.
 
+> **Recommended Windows Setup:** Install ComfyUI using **[ComfyUI-Easy-Install by Tavris1](https://github.com/Tavris1/ComfyUI-Easy-Install)** — a portable one-click installer that sets up Python 3.12, Git, PyTorch/CUDA, ComfyUI, and optional accelerators automatically.
+
 ---
 
 ## 1. Core Runtime
@@ -33,7 +35,8 @@ Everything needed to run **Comfy Studio** (as a ComfyUI custom node at `/studio/
 
 | Custom Node Pack | Required For | Nodes Used |
 | --- | --- | --- |
-| **`ComfyUI-Studio`** *(this package)* | Serving `/studio/`, fast `/studio/thumb` thumbnails, LM Studio bridge | `StudioLMStudioChat` + `/studio/*` routes |
+| **`ComfyUI-Studio`** *(this package)* | Serving `/studio/`, bounded `/studio/thumb` cache, `/studio/refmods*`, `/studio/outputs` disk browser, LM Studio bridge | `StudioLMStudioChat` + `/studio/*` routes |
+| **`ComfyUI-MiniMaxH3Mod`** *(optional)* | **H3 RefMods** library, direct/tag-bound identity injection, and AI-Toolkit dataset/photo RefMod extraction | `MiniMaxH3RefModsLoader`, `MiniMaxH3RefModApply`, `MiniMaxH3RefModTextEncode`, `MiniMaxH3RefModFolderLoader`, `MiniMaxH3RefModExtract` |
 | **`ComfyUI-KandinskySR`** ([PedroMarinhoDev/ComfyUI-KandinskySR](https://github.com/PedroMarinhoDev/ComfyUI-KandinskySR)) | **Kandinsky ImageSR 2.0** (used in `H3 Image` SR toggle and Canvas Upscale popover) | `KandinskyImageSRLoader`, `KandinskyImageSRUpscale` |
 | **`ComfyUI-DSLRExif`** *(optional)* | **Preferences → Camera EXIF** (saves every render as one JPG with DSLR EXIF and the ComfyUI workflow, instead of a PNG) | `SaveImageDSLRExif` |
 

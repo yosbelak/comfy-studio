@@ -416,8 +416,7 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
       {/* Krea 2 LoRAs */}
       <Section
         title="Krea 2 LoRAs"
-        defaultOpen={loras > 0}
-        autoOpen={loras > 0}
+        defaultOpen={false}
         className="border-b-0"
         summary={<span className="font-mono text-[10.5px] text-ink-500">{loras > 0 ? `${loras} active` : 'none'}</span>}
       >

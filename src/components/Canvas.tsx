@@ -164,6 +164,8 @@ function Viewport({
     stage.current = el;
     ro.current?.disconnect();
     if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) setSize({ w: rect.width, h: rect.height });
     ro.current = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height }));
     ro.current.observe(el);
   }, []);

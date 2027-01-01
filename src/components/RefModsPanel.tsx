@@ -399,8 +399,7 @@ export function H3RefModsSettingsSection({ onOpenRefMods }: { onOpenRefMods?: ()
   return (
     <Section
       title="RefMods"
-      defaultOpen={mods.length > 0}
-      autoOpen={mods.length > 0}
+      defaultOpen={false}
       summary={
         <span className={cn('font-mono text-[10.5px]', activeCount > 0 ? 'text-h3' : 'text-ink-500')}>
           {activeCount > 0 ? `${activeCount} active` : libCount > 0 ? `${libCount} saved` : 'none'}

@@ -194,8 +194,7 @@ export function H3ReferencesPanel() {
   return (
     <Section
       title="References"
-      defaultOpen={refs.length > 0}
-      autoOpen={refs.length > 0}
+      defaultOpen={false}
       summary={
         <span className={cn('font-mono text-[10.5px]', activeCount > 0 ? 'text-h3' : 'text-ink-500')}>
           {activeCount > 0 ? `${activeCount} active` : 'none'}

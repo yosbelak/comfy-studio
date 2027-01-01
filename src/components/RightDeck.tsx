@@ -186,7 +186,7 @@ export function LoraStack({ inRefine = false }: { inRefine?: boolean }) {
   return (
     <Section
       title="LoRAs"
-      defaultOpen={activeCount > 0}
+      defaultOpen={false}
       summary={<span className="font-mono text-[10.5px] text-ink-500">{activeCount > 0 ? `${activeCount} active` : 'none'}</span>}
       right={add}
     >
@@ -327,7 +327,7 @@ export function DimensionsPanel() {
   return (
     <Section
       title="Size"
-      defaultOpen
+      defaultOpen={false}
       summary={
         <span className="font-mono text-[10.5px] text-ink-400">
           {s.width}×{s.height}
