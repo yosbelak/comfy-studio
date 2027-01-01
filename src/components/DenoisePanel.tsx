@@ -1,10 +1,11 @@
-import { FolderOpen, Image as ImageIcon, ImagePlus, Images, ScanText, Trash2, Wand2, X } from 'lucide-react';
+import { FolderOpen, Image as ImageIcon, ImagePlus, Images, Replace, ScanText, Trash2, Wand2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { cn } from '@/lib/cn';
 import { dimsForAspect } from '@/lib/text';
 import { comfy } from '@/services/comfyClient';
 import { cancelAll, denoiseAll, denoiseMaxMp } from '@/services/generation';
 import { captionerLabel, captionFor, interrogatorOptions, pickCaptioner, refreshQwen38Status, useInterrogate } from '@/services/interrogate';
+import { activeReplaceRules, usePromptReplace } from '@/services/promptReplace';
 import { denoisePictures, useRuntime, useStudio } from '@/store/studio';
 import type { DenoisePicture, ImageRef } from '@/types/comfy';
 import { droppedFiles, useCombo, usePasteFiles } from './hooks';
@@ -56,6 +57,13 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
   const captioner = useInterrogate((s) => s.captioner);
   const qwen38Available = useInterrogate((s) => s.qwen38Available);
   const captionCache = useInterrogate((s) => s.cache);
+  const replaceRules = usePromptReplace((s) => s.rules);
+  const replaceAutoApply = usePromptReplace((s) => s.autoApply);
+  const replaceIncludeDenoise = usePromptReplace((s) => s.includeDenoise);
+  const activeDenoiseReplaceCount = useMemo(
+    () => (replaceAutoApply && replaceIncludeDenoise ? activeReplaceRules(replaceRules).length : 0),
+    [replaceAutoApply, replaceIncludeDenoise, replaceRules],
+  );
   const clips = useCombo('CLIPLoader', 'clip_name');
   const models = useMemo(() => interrogatorOptions(clips, qwen38Available).map((c) => c.clip_name), [clips, qwen38Available]);
   const activeModel = useMemo(() => pickCaptioner(clips, captioner, qwen38Available)?.clip_name, [clips, captioner, qwen38Available]);
@@ -399,6 +407,15 @@ export function DenoisePanel({ onLibrary }: { onLibrary: () => void }) {
             Every image is visually captioned first with{' '}
             <span className="font-medium text-ink-200">{activeModel ? captionerLabel(activeModel) : 'the VLM captioner'}</span>{' '}
             before Krea 2 denoises it.
+          </p>
+        )}
+
+        {activeDenoiseReplaceCount > 0 && (
+          <p className="flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2.5 py-1.5 text-[11px] text-amber-200">
+            <Replace className="size-3.5 shrink-0 text-amber-400" />
+            <span>
+              Global Word Replacer ({activeDenoiseReplaceCount} rule{activeDenoiseReplaceCount === 1 ? '' : 's'}) will also run on Denoise captions.
+            </span>
           </p>
         )}
 

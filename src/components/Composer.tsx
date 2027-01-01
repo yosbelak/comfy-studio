@@ -1,16 +1,19 @@
 import * as Dialog from '@radix-ui/react-dialog';
 import * as Popover from '@radix-ui/react-popover';
-import { ArrowDownToLine, ClipboardPaste, Ellipsis, FileText, ImagePlus, Layers, ListOrdered, Maximize2, Minimize2, Minus, Play, RotateCcw, SkipForward, Sparkles, Square, Trash2, Upload, X } from 'lucide-react';
+import { ArrowDownToLine, ClipboardPaste, Ellipsis, FileText, ImagePlus, Layers, ListOrdered, Maximize2, Minimize2, Minus, Play, Replace, RotateCcw, SkipForward, Sparkles, Square, Trash2, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { cn } from '@/lib/cn';
 import { activeH3References, activeH3RefMods } from '@/lib/pipelines';
 import { detectSplitMode, looksNumbered, parsePromptText, type PromptSplitMode } from '@/lib/promptFile';
+import { applyReplaceRules } from '@/lib/promptReplace';
 import { useExpand } from '@/services/expand';
 import { cancelAll, cancelJob, generate, generateBatch, interruptRunning } from '@/services/generation';
+import { activeReplaceRules, usePromptReplace } from '@/services/promptReplace';
 import { useRuntime, useStudio } from '@/store/studio';
 import { badgeColor, PROFILE_META } from './hooks';
 import { H3ComposerRefsBar, uploadH3References } from './H3References';
+import { DiffText, PromptReplaceDialog, ReplaceRulesEditor } from './PromptReplaceModal';
 import { guardH3Generate, H3RefModRefineBanner } from './RefModConflict';
 import { PromptBox } from './RightDeck';
 import { Button, FieldLabel, IconButton, NumberInput, Segmented, Tip, Toggle } from './ui/primitives';
@@ -93,9 +96,22 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
   const [txtOpen, setTxtOpen] = useState(false);
   const [txtDrag, setTxtDrag] = useState(false);
   const [pasteMode, setPasteMode] = useState(false);
+  const [batchReplaceOpen, setBatchReplaceOpen] = useState(false);
+  const [applyBatchRules, setApplyBatchRules] = useState(true);
+  const [replaceModalOpen, setReplaceModalOpen] = useState(false);
+  const [replaceModalTab, setReplaceModalTab] = useState<'queue' | 'global'>('queue');
   const [expandedItems, setExpandedItems] = useState<Set<number>>(() => new Set());
   const fileInput = useRef<HTMLInputElement>(null);
   const refFileInput = useRef<HTMLInputElement>(null);
+
+  const replaceRules = usePromptReplace((s) => s.rules);
+  const globalAutoApply = usePromptReplace((s) => s.autoApply);
+  const activeRules = useMemo(() => activeReplaceRules(replaceRules), [replaceRules]);
+
+  const openReplacer = (initialTab: 'queue' | 'global' = 'queue') => {
+    setReplaceModalTab(initialTab);
+    setReplaceModalOpen(true);
+  };
 
   const batchState = usePromptBatch();
   const excludedSet = useMemo(() => new Set(batchState.excluded), [batchState.excluded]);
@@ -112,9 +128,23 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
     [batchState.file, batchState.splitMode, batchState.stripNum, batchState.stripEquals],
   );
   const activePrompts = useMemo(
-    () => parsedPrompts.map((text, idx) => ({ text, idx })).filter((item) => !excludedSet.has(item.idx)),
-    [parsedPrompts, excludedSet],
+    () =>
+      parsedPrompts
+        .map((rawText, idx) => {
+          const res = applyBatchRules && activeRules.length > 0 ? applyReplaceRules(rawText, activeRules) : null;
+          return {
+            rawText,
+            text: res ? res.text : rawText,
+            changed: Boolean(res?.changed),
+            replacements: res?.replacements ?? 0,
+            idx,
+          };
+        })
+        .filter((item) => !excludedSet.has(item.idx)),
+    [parsedPrompts, excludedSet, applyBatchRules, activeRules],
   );
+  const batchMatchedCount = useMemo(() => activePrompts.filter((p) => p.changed).length, [activePrompts]);
+  const batchTotalSwaps = useMemo(() => activePrompts.reduce((n, p) => n + p.replacements, 0), [activePrompts]);
 
   const applyRawText = (name: string, raw: string) => {
     const detected = detectSplitMode(raw);
@@ -145,10 +175,12 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
     const list = promptsToQueue ?? activePrompts.map((p) => p.text);
     if (!list.length || offline || busy) return;
     setTxtOpen(false);
+    // Avoid double-applying global rules when the .txt batch already previewed & applied the active rules
+    const alreadyReplaced = applyBatchRules && activeRules.length > 0;
     guardH3Generate(async () => {
       setBusy(true);
       onGenerate?.();
-      await generateBatch(list, promptsToQueue ? 1 : batchState.runsEach);
+      await generateBatch(list, promptsToQueue ? 1 : batchState.runsEach, { skipGlobalReplace: alreadyReplaced });
       setBusy(false);
     });
   };
@@ -319,9 +351,22 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
             <Sparkles className="size-3.5" /> Expand
           </Chip>
 
+          {globalAutoApply && activeRules.length > 0 && (
+            <Chip
+              active
+              onClick={() => openReplacer('global')}
+              title="Global Word Replacer is auto-applying rules to new runs — click to edit or turn off"
+              className="border-amber-400/50 bg-amber-400/12 text-amber-300 hover:border-amber-400/75 hover:text-amber-200"
+            >
+              <Replace className="size-3.5" />
+              <span>Replace</span>
+              <span className="rounded bg-amber-400/25 px-1 py-px font-mono text-[10px] text-amber-200">{activeRules.length}</span>
+            </Chip>
+          )}
+
           <Popover.Root>
             <Popover.Trigger asChild>
-              <Chip active={showNeg || activePrompts.length > 0} title="Negative prompt & .txt batch queue">
+              <Chip active={showNeg || activePrompts.length > 0} title="Negative prompt, Word Replacer & .txt batch queue">
                 <Ellipsis className="size-3.5" />
                 {activePrompts.length > 0 && (
                   <span className="rounded bg-white/15 px-1 py-px font-mono text-[10px] text-ink-100">{activePrompts.length}</span>
@@ -329,7 +374,7 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
               </Chip>
             </Popover.Trigger>
             <Popover.Portal>
-              <Popover.Content side="top" align="start" sideOffset={8} className="glass z-50 w-52 space-y-1 rounded-xl p-1.5 shadow-2xl">
+              <Popover.Content side="top" align="start" sideOffset={8} className="glass z-50 w-56 space-y-1 rounded-xl p-1.5 shadow-2xl">
                 <button
                   type="button"
                   onClick={() => setShowNeg((v) => !v)}
@@ -350,9 +395,23 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
                   </span>
                   {activePrompts.length > 0 && <span className="font-mono text-[10.5px] text-ink-300">{activePrompts.length}</span>}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => openReplacer('queue')}
+                  className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-[12px] text-ink-200 hover:bg-white/[0.06]"
+                >
+                  <span className="flex items-center gap-2">
+                    <Replace className="size-3.5 text-accent" /> Word Replacer
+                  </span>
+                  <span className={cn('font-mono text-[10.5px]', globalAutoApply && activeRules.length > 0 ? 'text-amber-300' : 'text-ink-500')}>
+                    {globalAutoApply && activeRules.length > 0 ? `auto · ${activeRules.length}` : activeRules.length > 0 ? `${activeRules.length}` : 'queue'}
+                  </span>
+                </button>
               </Popover.Content>
             </Popover.Portal>
           </Popover.Root>
+
+          <PromptReplaceDialog open={replaceModalOpen} onOpenChange={setReplaceModalOpen} initialTab={replaceModalTab} />
 
           <Dialog.Root open={txtOpen} onOpenChange={setTxtOpen}>
             <Dialog.Portal>
@@ -415,26 +474,51 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
 
                 {/* Parse Controls Bar */}
                 {batchState.file && !pasteMode && (
-                  <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-ink-800/80 bg-ink-950/40 px-4 py-2.5">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11.5px] text-ink-400">Split:</span>
-                      <Segmented<PromptSplitMode>
+                  <div className="shrink-0 space-y-2.5 border-b border-ink-800/80 bg-ink-950/40 px-4 py-2.5">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11.5px] text-ink-400">Split:</span>
+                        <Segmented<PromptSplitMode>
+                          size="sm"
+                          value={batchState.splitMode}
+                          onChange={(m) => batchState.set({ splitMode: m, excluded: [] })}
+                          options={[
+                            { value: 'lines', label: 'Lines' },
+                            { value: 'paragraphs', label: 'Blank line' },
+                            { value: 'divider', label: '--- / ===' },
+                          ]}
+                        />
+                      </div>
+                      <Toggle checked={batchState.stripEquals} onChange={(v) => batchState.set({ stripEquals: v, excluded: [] })} label="Strip === headers" />
+                      <Toggle checked={batchState.stripNum} onChange={(v) => batchState.set({ stripNum: v })} label="Strip 1. / -" />
+                      <Button
                         size="sm"
-                        value={batchState.splitMode}
-                        onChange={(m) => batchState.set({ splitMode: m, excluded: [] })}
-                        options={[
-                          { value: 'lines', label: 'Lines' },
-                          { value: 'paragraphs', label: 'Blank line' },
-                          { value: 'divider', label: '--- / ===' },
-                        ]}
-                      />
-                    </div>
-                    <Toggle checked={batchState.stripEquals} onChange={(v) => batchState.set({ stripEquals: v, excluded: [] })} label="Strip === headers" />
-                    <Toggle checked={batchState.stripNum} onChange={(v) => batchState.set({ stripNum: v })} label="Strip 1. / -" />
-                    {batchState.excluded.length > 0 && (
-                      <Button size="sm" variant="ghost" className="ml-auto h-6 px-2 text-[11px]" onClick={() => batchState.set({ excluded: [] })}>
-                        <RotateCcw className="size-3" /> Restore {batchState.excluded.length} removed
+                        variant={batchReplaceOpen || batchMatchedCount > 0 ? 'outline' : 'ghost'}
+                        className={cn('h-7 px-2 text-[11px]', batchMatchedCount > 0 && 'border-emerald-500/45 bg-emerald-500/10 text-emerald-300')}
+                        onClick={() => setBatchReplaceOpen((v) => !v)}
+                      >
+                        <Replace className="size-3.5" />
+                        Find &amp; Replace
+                        {batchMatchedCount > 0 && <span className="font-mono text-[10px]">({batchMatchedCount})</span>}
                       </Button>
+                      {batchState.excluded.length > 0 && (
+                        <Button size="sm" variant="ghost" className="ml-auto h-6 px-2 text-[11px]" onClick={() => batchState.set({ excluded: [] })}>
+                          <RotateCcw className="size-3" /> Restore {batchState.excluded.length} removed
+                        </Button>
+                      )}
+                    </div>
+                    {batchReplaceOpen && (
+                      <div className="space-y-2 rounded-xl border border-white/[0.08] bg-ink-900/75 p-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <Toggle checked={applyBatchRules} onChange={setApplyBatchRules} label="Apply active Find → Replace rules to this batch" />
+                          {batchMatchedCount > 0 && (
+                            <span className="font-mono text-[10.5px] text-emerald-300">
+                              {batchMatchedCount}/{activePrompts.length} matched · {batchTotalSwaps} swap{batchTotalSwaps === 1 ? '' : 's'}
+                            </span>
+                          )}
+                        </div>
+                        <ReplaceRulesEditor compact />
+                      </div>
                     )}
                   </div>
                 )}
@@ -494,12 +578,15 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
                     </p>
                   ) : (
                     <ol className="space-y-2">
-                      {activePrompts.map(({ text, idx }, order) => {
+                      {activePrompts.map(({ rawText, text, changed, replacements, idx }, order) => {
                         const isOpen = expandedItems.has(idx);
                         return (
                           <li
                             key={idx}
-                            className="group rounded-xl border border-ink-800 bg-ink-950/70 p-2.5 transition-colors hover:border-ink-700"
+                            className={cn(
+                              'group rounded-xl border p-2.5 transition-colors',
+                              changed ? 'border-emerald-500/30 bg-emerald-500/[0.04] hover:border-emerald-500/50' : 'border-ink-800 bg-ink-950/70 hover:border-ink-700',
+                            )}
                           >
                             <div className="flex items-start gap-2.5">
                               <span className="mt-0.5 shrink-0 rounded bg-ink-800 px-1.5 py-0.5 font-mono text-[10.5px] text-ink-300">#{order + 1}</span>
@@ -510,8 +597,13 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
                                 className="min-w-0 flex-1 text-left"
                               >
                                 <span className={cn('block text-[12.5px] leading-relaxed text-ink-200', !isOpen && 'line-clamp-3')}>
-                                  {text}
+                                  {changed ? <DiffText before={rawText} after={text} /> : text}
                                 </span>
+                                {changed && (
+                                  <span className="mt-1 inline-block font-mono text-[10px] text-emerald-300">
+                                    {replacements} swap{replacements === 1 ? '' : 's'}
+                                  </span>
+                                )}
                               </button>
                               <div className="flex shrink-0 items-center gap-0.5">
                                 <IconButton
@@ -603,6 +695,19 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
           </Chip>
           <span className="ml-auto flex items-center gap-1.5">
             <NumberInput value={count} onChange={(c) => setCount(Math.max(1, Math.min(32, Math.round(c))))} min={1} max={32} className="h-8 w-10 text-center pointer-coarse:h-10" aria-label="Runs to queue" />
+            {mine.length === 0 && remaining > 1 && (
+              <Tip label={`Inspect or Find & Replace words across ${remaining - 1} pending ComfyUI queue jobs`}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5 px-2.5 font-mono text-[11px] pointer-coarse:h-10"
+                  onClick={() => openReplacer('queue')}
+                >
+                  <Replace className="size-3.5 text-accent" />
+                  <span>{remaining}</span>
+                </Button>
+              </Tip>
+            )}
             {mine.length === 1 && (
               <Tip label="Interrupt the running job (Esc)">
                 <Button variant="ghost" className="size-8 px-0 pointer-coarse:size-10" onClick={() => void cancelAll()} aria-label="Cancel">
@@ -617,17 +722,26 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
                     variant="outline"
                     size="sm"
                     className="h-8 gap-1.5 px-2.5 font-mono text-[11px] pointer-coarse:h-10"
-                    title="Inspect queue: skip current job, cancel individual items, or clear all"
+                    title="Inspect queue: find & replace words, skip current job, cancel individual items, or clear all"
                   >
                     <ListOrdered className="size-3.5" />
                     <span>{mine.length}</span>
                   </Button>
                 </Popover.Trigger>
                 <Popover.Portal>
-                  <Popover.Content side="top" align="end" sideOffset={8} collisionPadding={12} className="glass z-50 w-80 max-w-[calc(100vw-24px)] space-y-2.5 rounded-xl p-3 shadow-2xl">
-                    <div className="flex items-center justify-between gap-2">
+                  <Popover.Content side="top" align="end" sideOffset={8} collisionPadding={12} className="glass z-50 w-84 max-w-[calc(100vw-24px)] space-y-2.5 rounded-xl p-3 shadow-2xl">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <span className="text-[12px] font-semibold text-ink-100">Queue ({mine.length})</span>
                       <div className="flex items-center gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 px-2 text-[11px] text-accent hover:text-accent"
+                          onClick={() => openReplacer('queue')}
+                          title="Find & Replace words across all pending queued prompts"
+                        >
+                          <Replace className="size-3" /> Replace
+                        </Button>
                         {mine.some((j) => j.status === 'running') && (
                           <Button
                             size="sm"
@@ -636,7 +750,7 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
                             onClick={() => void interruptRunning()}
                             title="Skip only the currently running job and move to the next queued job"
                           >
-                            <SkipForward className="size-3" /> Skip current
+                            <SkipForward className="size-3" /> Skip
                           </Button>
                         )}
                         <Button
@@ -645,7 +759,7 @@ export function Composer({ onTool, onGenerate }: { onTool: (t: Tool) => void; on
                           className="h-6 px-2 text-[11px] text-danger hover:text-danger"
                           onClick={() => void cancelAll()}
                         >
-                          <Square className="size-2.5 fill-current" /> Clear all
+                          <Square className="size-2.5 fill-current" /> Clear
                         </Button>
                       </div>
                     </div>

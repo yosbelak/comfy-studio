@@ -330,3 +330,88 @@ describe('Kandinsky upscale', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('batch word prompt replacer', () => {
+  it('auto-applies global rules to Generate when enabled, skips when skipGlobalReplace is set, and guards Denoise behind includeDenoise', async () => {
+    const { usePromptReplace } = await import('@/services/promptReplace');
+    usePromptReplace.getState().addRule({ find: 'cat', replace: 'snow leopard' });
+    usePromptReplace.getState().set({ autoApply: true, includeDenoise: false });
+
+    // Generate applies global rule
+    await s.generate(1);
+    expect(server.queued[0].prompt.pos.inputs.text).toBe('a snow leopard');
+
+    // .txt Batch Queue with skipGlobalReplace does NOT double-apply
+    await s.generateBatch(['a cat in mist'], 1, { skipGlobalReplace: true });
+    expect(server.queued[1].prompt.pos.inputs.text).toBe('a cat in mist');
+
+    // Denoise skips global rules when includeDenoise is false
+    vi.stubGlobal('Image', class { src = ''; naturalWidth = 1024; naturalHeight = 1024; decode = async () => {}; });
+    await s.denoiseAll([{ image: image('cat.png'), prompt: 'a cat sleeping' }]);
+    expect(server.queued[2].prompt.pos.inputs.text).toBe('a cat sleeping');
+
+    // Denoise applies global rules once includeDenoise is true
+    usePromptReplace.getState().set({ includeDenoise: true });
+    await s.denoiseAll([{ image: image('cat.png'), prompt: 'a cat sleeping' }]);
+    expect(server.queued[3].prompt.pos.inputs.text).toBe('a snow leopard sleeping');
+    vi.unstubAllGlobals();
+  });
+
+  it('rewrites matching pending Studio & external ComfyUI queue jobs while leaving the running job untouched', async () => {
+    const { usePromptReplace, inspectLivePendingQueue, applyReplaceToLiveQueue } = await import('@/services/promptReplace');
+    // Queue 3 Studio jobs: run1 (will be running), run2 (matches), run3 (does not match)
+    await s.generateBatch(['a red cat', 'a red fox', 'a blue bird'], 1);
+    const [runningId, matchId, untouchedId] = ids();
+    server.running = [runningId];
+    server.pending = [matchId, untouchedId];
+    send('execution_start', { prompt_id: runningId, timestamp: 100 });
+
+    // Add an external (non-Studio) pending job directly in ComfyUI's queue
+    server.queued.push({
+      id: 'ext1',
+      num: 99,
+      prompt: { pos: { class_type: 'CLIPTextEncode', inputs: { text: 'a red lantern' } } },
+      extra_data: { extra_pnginfo: { studio: { profile: 'krea2', positive: 'a red lantern' } } },
+    });
+    server.pending.push('ext1');
+
+    usePromptReplace.getState().addRule({ find: 'red', replace: 'golden' });
+    const snap = await inspectLivePendingQueue();
+    expect(snap.runningCount).toBe(1);
+    expect(snap.items.map((i) => [i.promptId, i.changed, i.isStudio])).toEqual([
+      [matchId, true, true],
+      [untouchedId, false, true],
+      ['ext1', true, false],
+    ]);
+
+    const res = await applyReplaceToLiveQueue();
+    expect(res).toMatchObject({ updated: 2, skippedRunning: 1, failed: 0, totalReplacements: 2 });
+
+    // Running job is completely untouched
+    expect(server.running).toEqual([runningId]);
+    expect(s.job(runningId).status).toBe('running');
+
+    // Old matched IDs removed from pending; untouched job stayed; new rewritten jobs queued
+    expect(server.pending).not.toContain(matchId);
+    expect(server.pending).not.toContain('ext1');
+    expect(server.pending).toContain(untouchedId);
+
+    const newPendingPrompts = server.pending.map((pid) => server.queued.find((q) => q.id === pid)!.prompt.pos.inputs.text);
+    expect(newPendingPrompts).toEqual(['a blue bird', 'a golden fox', 'a golden lantern']);
+
+    // Swapped Studio job kept its Studio tracking & updated promptPreview without firing an interrupt error
+    const swappedStudioId = server.pending.find((pid) => pid !== untouchedId && server.queued.find((q) => q.id === pid)?.prompt.pos.inputs.text === 'a golden fox')!;
+    expect(s.job(matchId)).toBeUndefined();
+    expect(s.job(swappedStudioId)).toMatchObject({ status: 'queued', promptPreview: 'a golden fox' });
+
+    // And presets + bulk import work cleanly on the persisted store
+    usePromptReplace.getState().savePreset('Golden swap');
+    usePromptReplace.getState().clearRules();
+    expect(usePromptReplace.getState().rules).toHaveLength(0);
+    const presetId = usePromptReplace.getState().presets[0].id;
+    usePromptReplace.getState().loadPreset(presetId, 'replace');
+    expect(usePromptReplace.getState().rules).toHaveLength(1);
+    expect(usePromptReplace.getState().importBulkRules('cat => lynx\nfox => wolf', 'append')).toBe(2);
+    expect(usePromptReplace.getState().rules).toHaveLength(3);
+  });
+});

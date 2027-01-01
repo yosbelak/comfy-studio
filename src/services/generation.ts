@@ -10,6 +10,7 @@ import { browserStorage, useRuntime, useStudio, type JobState } from '@/store/st
 import { comboOptions, comfy, imageSize } from './comfyClient';
 import { exifInputs, useExif } from './exif';
 import { captionFor } from './interrogate';
+import { applyGlobalPromptReplace } from './promptReplace';
 import { describeNode, stageTimings } from '@/lib/stages';
 import { dimsForAspect } from '@/lib/text';
 import { newId } from '@/lib/browser';
@@ -330,7 +331,7 @@ async function queueRun(settings: GenerationRequest) {
 }
 
 /** Queue `count` runs of each prompt (null = the prompt box) and return how many were queued. */
-async function queueRuns(prompts: (string | null)[], count: number): Promise<number> {
+async function queueRuns(prompts: (string | null)[], count: number, opts?: { skipGlobalReplace?: boolean }): Promise<number> {
   const rt = useRuntime.getState();
   rt.set({ followLive: true });
   let queued = 0;
@@ -348,7 +349,9 @@ async function queueRuns(prompts: (string | null)[], count: number): Promise<num
     }
     for (const positive of prompts) {
       for (let i = 0; i < count; i++) {
-        await queueRun({ ...base, positive: positive ?? base.positive });
+        const rawPos = positive ?? base.positive;
+        const finalPos = opts?.skipGlobalReplace ? rawPos : applyGlobalPromptReplace(rawPos);
+        await queueRun({ ...base, positive: finalPos });
         queued++;
       }
     }
@@ -364,11 +367,15 @@ export async function generate(count = 1): Promise<void> {
 }
 
 /** Queue a batch of imported `.txt` prompts using the active studio engine and settings (`runsPerPrompt` runs each). */
-export async function generateBatch(prompts: string[], runsPerPrompt = 1): Promise<number> {
+export async function generateBatch(
+  prompts: string[],
+  runsPerPrompt = 1,
+  opts?: { skipGlobalReplace?: boolean },
+): Promise<number> {
   const clean = prompts.map((p) => p.trim()).filter(Boolean);
   if (!clean.length) return 0;
   const runs = Math.max(1, Math.min(32, Math.round(runsPerPrompt)));
-  const queued = await queueRuns(clean, runs);
+  const queued = await queueRuns(clean, runs, opts);
   if (queued === clean.length * runs)
     useRuntime.getState().notify('info', `Queued ${clean.length} prompt${clean.length === 1 ? '' : 's'}${runs > 1 ? ` × ${runs} (${queued} runs)` : ''}`);
   return queued;
@@ -429,7 +436,8 @@ export async function denoiseAll(pictures: DenoisePicture[]): Promise<number> {
   const failed: string[] = [];
   for (const [i, { image }] of pictures.entries()) {
     try {
-      const caption = await prompts[i];
+      const rawCaption = await prompts[i];
+      const caption = applyGlobalPromptReplace(rawCaption, { isDenoise: true });
       const size = await denoiseSize(image, maxMp);
       if (cancels !== before) break;
       const id = await queueRun({ ...base, sampling: { ...base.sampling, ...size }, img2img: { ...img2img, autoCaption: true, image, caption } });
@@ -539,6 +547,74 @@ export async function enqueueTextJob(graph: ApiPrompt, kind: TextJobKind, callba
   early.delete(res.prompt_id);
   missed?.forEach((replay) => replay());
   return res.prompt_id;
+}
+
+/** True when `promptId` is a Studio-tracked job still waiting in the queue (not yet running). */
+export function isStudioPendingJob(promptId: string): boolean {
+  const job = useRuntime.getState().jobs[promptId];
+  return pending.has(promptId) && job?.status === 'queued';
+}
+
+/**
+ * Swap a still-pending Studio job in ComfyUI's queue with an updated graph & prompt text,
+ * preserving Studio WebSocket tracking, live previews, and history metadata without firing an interrupt error.
+ */
+export async function requeuePendingStudioJob(
+  oldPromptId: string,
+  nextGraph: ApiPrompt,
+  nextPromptText: string,
+  nextExtraData?: Record<string, unknown>,
+): Promise<boolean> {
+  const meta = pending.get(oldPromptId);
+  const job = useRuntime.getState().jobs[oldPromptId];
+  if (!meta || !job || job.status !== 'queued' || meta.onFinish) return false;
+
+  await comfy.deleteFromQueue([oldPromptId]);
+  pending.delete(oldPromptId);
+  forgetRun(oldPromptId);
+  useRuntime.setState((s) => {
+    const { [oldPromptId]: _removed, ...rest } = s.jobs;
+    return { jobs: rest };
+  });
+
+  const nextReq: GenerationRequest | null = meta.request
+    ? {
+        ...meta.request,
+        positive: meta.request.img2img && !meta.request.positive.trim() ? meta.request.positive : nextPromptText,
+        ...(meta.request.img2img && !meta.request.positive.trim()
+          ? { img2img: { ...meta.request.img2img, caption: nextPromptText } }
+          : {}),
+      }
+    : null;
+
+  const extra = nextExtraData ? { ...nextExtraData } : undefined;
+  if (extra && 'client_id' in extra) delete extra.client_id;
+  const res = await comfy.queuePrompt(nextGraph, {
+    extra_data: extra ?? { preview_method: 'auto', extra_pnginfo: nextReq ? { studio: nextReq } : {} },
+  });
+  const badge = job.badge ?? (meta.kind === 'upscale' ? (nextGraph.sr_upscale ? 'KANDINSKY-SR' : 'UPSCALE') : nextReq ? profileBadge(nextReq) : undefined);
+  pending.set(res.prompt_id, { request: nextReq, prompt: nextGraph, images: [], kind: meta.kind });
+  useRuntime.setState((s) => ({
+    jobs: {
+      ...s.jobs,
+      [res.prompt_id]: {
+        promptId: res.prompt_id,
+        status: 'queued',
+        queuedAt: job.queuedAt,
+        value: 0,
+        max: 0,
+        kind: meta.kind,
+        badge,
+        profile: job.profile,
+        promptPreview: nextPromptText ? nextPromptText.slice(0, 96) : job.promptPreview,
+      },
+    },
+  }));
+  saveRun(res.prompt_id);
+  const missed = early.get(res.prompt_id);
+  early.delete(res.prompt_id);
+  missed?.forEach((replay) => replay());
+  return true;
 }
 
 /** Cancel a single queued or running ComfyUI job by promptId. */

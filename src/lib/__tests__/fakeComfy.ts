@@ -22,20 +22,35 @@ export const server = {
   pending: [] as string[],
   history: {} as Record<string, Pick<HistoryEntry, 'outputs' | 'status'>>,
   /** graphs sent to /prompt, in order (their ids are run1, run2, ...) */
-  queued: [] as { id: string; prompt: ApiPrompt }[],
+  queued: [] as { id: string; num: number; prompt: ApiPrompt; extra_data?: Record<string, unknown> }[],
 };
 let runs = 0;
 
-const row = (id: string) => [0, id, {}, {}, []];
-async function fakeFetch(url: string, init?: { body?: string }) {
+const row = (id: string) => {
+  const entry = server.queued.find((q) => q.id === id);
+  return [entry?.num ?? 0, id, entry?.prompt ?? {}, entry?.extra_data ?? {}, []];
+};
+async function fakeFetch(url: string, init?: { method?: string; body?: string }) {
   const reply = (data: unknown) => ({ ok: true, status: 200, json: async () => data, text: async () => JSON.stringify(data) });
   if (url === '/prompt') {
     const id = `run${++runs}`;
-    server.queued.push({ id, prompt: JSON.parse(init!.body!).prompt });
+    const parsed = JSON.parse(init!.body!);
+    server.queued.push({ id, num: runs, prompt: parsed.prompt, extra_data: parsed.extra_data });
     server.pending.push(id);
     return reply({ prompt_id: id, number: runs, node_errors: {} });
   }
-  if (url === '/queue') return reply({ queue_running: server.running.map(row), queue_pending: server.pending.map(row) });
+  if (url === '/queue') {
+    if (init?.method === 'POST' && init.body) {
+      const body = JSON.parse(init.body) as { delete?: string[]; clear?: boolean };
+      if (body.clear) server.pending = [];
+      if (body.delete?.length) {
+        const drop = new Set(body.delete);
+        server.pending = server.pending.filter((id) => !drop.has(id));
+      }
+      return reply({});
+    }
+    return reply({ queue_running: server.running.map(row), queue_pending: server.pending.map(row) });
+  }
   if (url.startsWith('/history/')) {
     const id = url.slice('/history/'.length);
     return reply(server.history[id] ? { [id]: server.history[id] } : {});
